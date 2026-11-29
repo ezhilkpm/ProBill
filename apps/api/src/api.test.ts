@@ -104,6 +104,20 @@ describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
     assert.equal(report.byPaymentMethod.UPI, upi);
     assert.equal(report.byPaymentMethod.ONLINE, online);
 
+    // Waiter role must be blocked from Admin operations (403)
+    await assert.rejects(() =>
+      client.createStaff({
+        name: 'Blocked Waiter Test',
+        email: 'blocked@bistro-pos.dev',
+        role: 'WAITER',
+      })
+    );
+
+    // Sign in as Admin (MANAGER) for Staff User Database + Payroll
+    const adminAuth = await client.login({ email: 'admin', password: 'Admin@123' });
+    token = adminAuth.token;
+    assert.equal(adminAuth.user.role, 'MANAGER');
+
     // Staff User Database (with Aadhar & Joining Date) + Payroll
     const { staff: newStaff } = await client.createStaff({
       name: 'Karthik Raj',

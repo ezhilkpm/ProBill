@@ -11,10 +11,38 @@ import type {
   StaffRole,
   StaffUser,
 } from '@amazon-model/shared';
-import { hashPassword } from '../auth.js';
+import { hashPassword, verifyToken } from '../auth.js';
 
 export function createAdminRouter(db: DatabaseSync): Router {
   const router = Router();
+
+  // Enforce MANAGER role for all admin routes except public GET /config
+  router.use((req, res, next) => {
+    if (req.method === 'GET' && req.path === '/config') {
+      next();
+      return;
+    }
+    const header = req.headers.authorization;
+    const token = header?.startsWith('Bearer ') ? header.slice(7) : null;
+    if (!token) {
+      res.status(401).json({ error: 'Authentication required for Admin operations' });
+      return;
+    }
+    try {
+      const payload = verifyToken(token);
+      if (!payload) {
+        res.status(401).json({ error: 'Invalid or expired token' });
+        return;
+      }
+      if (payload.role !== 'MANAGER') {
+        res.status(403).json({ error: `Access denied: ${payload.role} cannot access Admin settings (MANAGER required)` });
+        return;
+      }
+      next();
+    } catch {
+      res.status(401).json({ error: 'Invalid or expired token' });
+    }
+  });
 
   router.get('/config', (_req, res) => {
     const paymentOptions = db

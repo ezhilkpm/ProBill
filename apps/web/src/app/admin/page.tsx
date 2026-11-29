@@ -261,13 +261,22 @@ export default function AdminPage() {
     </button>
   );
 
+  if (user && user.role !== 'MANAGER') {
+    return (
+      <div className="card" style={{ maxWidth: 520, margin: '40px auto', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <h2 style={{ margin: 0, color: '#b12704' }}>🔒 Access Restricted</h2>
+        <div style={{ fontSize: 14, color: 'var(--amz-muted)' }}>
+          Signed in as <strong>{user.name}</strong> ({user.role}). Administrator Control Panel is restricted to <strong>MANAGER</strong> role only.
+        </div>
+        <a href="/" className="btn btn-primary" style={{ alignSelf: 'center' }}>
+          ← Back to Tables (POS)
+        </a>
+      </div>
+    );
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {user && user.role !== 'MANAGER' && (
-        <div className="card" style={{ background: '#fff4e5', borderColor: '#f08804', color: '#b12704', fontWeight: 600 }}>
-          ⚠️ Signed in as {user.name} ({user.role}). Administrator settings are restricted to MANAGER role.
-        </div>
-      )}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
         <h1 style={{ margin: 0 }}>⚙️ Administrator Control Panel</h1>
         {msg && (
@@ -1130,31 +1139,64 @@ export default function AdminPage() {
           >
             <h2 style={{ margin: 0, fontSize: 18 }}>🪪 Add Staff to User Database (with Aadhar &amp; Joining Details)</h2>
             {stfError && <div style={{ color: '#b12704', fontSize: 13, fontWeight: 600 }}>{stfError}</div>}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
-              <input className="input" placeholder="Full Name *" value={stfName} onChange={(e) => setStfName(e.target.value)} required />
-              <input className="input" type="text" placeholder="Username or Email *" value={stfEmail} onChange={(e) => setStfEmail(e.target.value)} required />
-              <input className="input" placeholder="Password *" value={stfPassword} onChange={(e) => setStfPassword(e.target.value)} required />
-              <select className="input" value={stfRole} onChange={(e) => setStfRole(e.target.value as StaffRole)}>
-                <option value="WAITER">WAITER</option>
-                <option value="CASHIER">CASHIER</option>
-                <option value="CHEF">CHEF</option>
-                <option value="MANAGER">MANAGER</option>
-              </select>
-              <input className="input" placeholder="Phone Number" value={stfPhone} onChange={(e) => setStfPhone(e.target.value)} />
-              <input className="input" placeholder="Aadhar No (12 digits, optional)" value={stfAadhar} onChange={(e) => setStfAadhar(e.target.value)} />
-              <input className="input" placeholder="Mobile PIN (4 digits)" value={stfPin} onChange={(e) => setStfPin(e.target.value)} />
-              <input className="input" placeholder="Mobile Pattern (e.g. 1-2-3-6)" value={stfPattern} onChange={(e) => setStfPattern(e.target.value)} />
-              <label style={{ fontSize: 12, fontWeight: 600 }}>
-                Joining Date
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Name: *
+                <input className="input" placeholder="Full Name" value={stfName} onChange={(e) => setStfName(e.target.value)} required />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                User Name: *
+                <input className="input" type="text" placeholder="Username (e.g. ravi) or Email" value={stfEmail} onChange={(e) => setStfEmail(e.target.value)} required />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Password: *
+                <input className="input" placeholder="Password" value={stfPassword} onChange={(e) => setStfPassword(e.target.value)} required />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Role:
+                <select className="input" value={stfRole} onChange={(e) => setStfRole(e.target.value as StaffRole)}>
+                  <option value="WAITER">WAITER</option>
+                  <option value="CASHIER">CASHIER</option>
+                  <option value="CHEF">CHEF</option>
+                  <option value="MANAGER">MANAGER</option>
+                </select>
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700, gridColumn: '1 / -1' }}>
+                Address:
+                <input className="input" placeholder="Residential Address" value={stfAddress} onChange={(e) => setStfAddress(e.target.value)} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Phone:
+                <input className="input" placeholder="Phone Number" value={stfPhone} onChange={(e) => setStfPhone(e.target.value)} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Aadhar No (optional):
+                <input className="input" placeholder="12 digits (optional)" value={stfAadhar} onChange={(e) => setStfAadhar(e.target.value)} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Joining Date:
                 <input className="input" type="date" value={stfJoiningDate} onChange={(e) => setStfJoiningDate(e.target.value)} />
               </label>
-              <label style={{ fontSize: 12, fontWeight: 600 }}>
-                Monthly Salary (₹)
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Monthly Salary (₹):
                 <input className="input" type="number" value={stfSalary} onChange={(e) => setStfSalary(e.target.value)} />
               </label>
-              <input className="input" placeholder="Bank A/C or UPI ID" value={stfBank} onChange={(e) => setStfBank(e.target.value)} />
-              <input className="input" placeholder="Emergency Contact" value={stfEmergency} onChange={(e) => setStfEmergency(e.target.value)} />
-              <input className="input" style={{ gridColumn: 'span 2' }} placeholder="Residential Address" value={stfAddress} onChange={(e) => setStfAddress(e.target.value)} />
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Bank A/C or UPI:
+                <input className="input" placeholder="Bank A/C or UPI ID" value={stfBank} onChange={(e) => setStfBank(e.target.value)} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Emergency Contact:
+                <input className="input" placeholder="Emergency Contact" value={stfEmergency} onChange={(e) => setStfEmergency(e.target.value)} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Mobile PIN (4 digits):
+                <input className="input" placeholder="1234" value={stfPin} onChange={(e) => setStfPin(e.target.value)} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Mobile Pattern:
+                <input className="input" placeholder="1-2-3-6" value={stfPattern} onChange={(e) => setStfPattern(e.target.value)} />
+              </label>
             </div>
             <button type="submit" className="btn btn-primary" style={{ width: 'fit-content' }}>
               Save Staff to User Database

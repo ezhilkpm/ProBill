@@ -73,14 +73,21 @@ export function Navbar() {
             </span>
           </Link>
           <nav style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, flexWrap: 'wrap' }}>
-            {navLink('/', '🍽️ Tables (POS)')}
-            {navLink('/kds', '🍳 Kitchen (KDS)')}
-            {navLink('/biller', '🧾 Biller (PAY)')}
-            {navLink('/delivery', '🛍️ Delivery')}
-            {navLink('/stock', '📦 Stock')}
-            {navLink('/monitor', '⏱️ Monitor')}
-            {navLink('/reports', '📊 Reports')}
-            {navLink('/admin', '⚙️ Admin')}
+            {(!user || user.role === 'MANAGER' || user.role === 'WAITER' || user.role === 'CASHIER') &&
+              navLink('/', '🍽️ Tables (POS)')}
+            {(!user || user.role === 'MANAGER' || user.role === 'WAITER' || user.role === 'CHEF') &&
+              navLink('/kds', '🍳 Kitchen (KDS)')}
+            {(!user || user.role === 'MANAGER' || user.role === 'CASHIER') &&
+              navLink('/biller', '🧾 Biller (PAY)')}
+            {(!user || user.role === 'MANAGER' || user.role === 'WAITER' || user.role === 'CASHIER') &&
+              navLink('/delivery', '🛍️ Delivery')}
+            {(!user || user.role === 'MANAGER' || user.role === 'CHEF') &&
+              navLink('/stock', '📦 Stock')}
+            {(!user || user.role === 'MANAGER' || user.role === 'WAITER' || user.role === 'CHEF') &&
+              navLink('/monitor', '⏱️ Monitor')}
+            {(!user || user.role === 'MANAGER' || user.role === 'CASHIER') &&
+              navLink('/reports', '📊 Reports')}
+            {user?.role === 'MANAGER' && navLink('/admin', '⚙️ Admin')}
           </nav>
         </div>
 

@@ -48,6 +48,20 @@ export function PrintableReceipt({
         {gstin ? <div style={{ fontSize: 10 }}>{gstin}</div> : null}
       </div>
 
+      {order.orderType === 'TAKEAWAY' && order.tokenNumber ? (
+        <div
+          style={{
+            border: '2px solid #000',
+            padding: '6px 8px',
+            textAlign: 'center',
+            marginBottom: 8,
+          }}
+        >
+          <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: 1 }}>TAKEAWAY TOKEN NO</div>
+          <div style={{ fontSize: 22, fontWeight: 900 }}>{order.tokenNumber}</div>
+        </div>
+      ) : null}
+
       <div style={{ fontSize: 11, marginBottom: 8 }}>
         <div>
           {t(lang, 'Bill No', 'பில் எண்')}: {order.billNumber}
