@@ -272,22 +272,23 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
 
   seedDatabase(db);
 
-  const stationMap: Array<[string, string]> = [
-    ['mi_1', 'Tandoor & Grill'],
-    ['mi_2', 'Tandoor & Grill'],
-    ['mi_3', 'Main Kitchen'],
-    ['mi_4', 'Main Kitchen'],
-    ['mi_5', 'Tandoor & Grill'],
-    ['mi_6', 'Main Kitchen'],
-    ['mi_7', 'Beverage Bar'],
-    ['mi_8', 'Beverage Bar'],
-    ['mi_9', 'Dessert Counter'],
-  ];
-  const updStn = db.prepare(
-    "UPDATE menu_items SET kitchen_station = ? WHERE id = ? AND (kitchen_station IS NULL OR kitchen_station = '' OR kitchen_station = 'Main Kitchen')"
-  );
-  for (const [id, stn] of stationMap) {
-    if (stn !== 'Main Kitchen') updStn.run(stn, id);
+  // One-time replacement of legacy demo menu with Classic Hotel New Menu
+  const hasLegacyMenu = db
+    .prepare("SELECT id FROM menu_items WHERE name IN ('Paneer Tikka Platter', 'Warm Gulab Jamun with Ice Cream') LIMIT 1")
+    .get() as { id: string } | undefined;
+  if (hasLegacyMenu) {
+    db.exec('DELETE FROM menu_item_ingredients; DELETE FROM daily_make_plan; DELETE FROM menu_items; DELETE FROM menu_categories;');
+    const insertCat = db.prepare('INSERT INTO menu_categories (id, name, slug, sort_order) VALUES (?, ?, ?, ?)');
+    for (const c of CLASSIC_CATEGORIES) {
+      insertCat.run(c.id, c.name, c.slug, c.sort);
+    }
+    const insertItem = db.prepare(
+      `INSERT INTO menu_items (id, category_id, name, description, image_url, price_cents, tax_rate_bps, is_veg, is_available, modifiers_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+    );
+    for (const m of CLASSIC_MENU) {
+      insertItem.run(m.id, m.cat, m.name, m.desc, m.img, m.price, m.tax, m.veg, JSON.stringify(m.mods));
+    }
   }
 
   seedStockAndRecipes(db);
@@ -306,25 +307,61 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
   for (const [id, phone, aadhar, addr, joinDate, sal, bank] of staffBackfill) {
     updStaff.run(phone, aadhar, addr, joinDate, sal, bank, id);
   }
-
-  // Backfill Tamil names for seeded items if empty
-  const tamilMap: Array<[string, string]> = [
-    ['mi_1', 'பன்னீர் டிக்கா பிளாட்டர்'],
-    ['mi_2', 'தந்தூரி சிக்கன் விங்ஸ்'],
-    ['mi_3', 'ஹைதராபாத் வெஜ் தம் பிரியாணி'],
-    ['mi_4', 'பட்டர் சிக்கன் & சீரக சாதம்'],
-    ['mi_5', 'பூண்டு வெண்ணெய் நான்'],
-    ['mi_6', 'மார்கெரிட்டா பீட்சா'],
-    ['mi_7', 'எலுமிச்சை புதினா கூலர்'],
-    ['mi_8', 'தென்னிந்திய ஃபில்டர் காபி'],
-    ['mi_9', 'சூடான குலாப் ஜாமூன் & ஐஸ்கிரீம்'],
-  ];
-  const updateTa = db.prepare("UPDATE menu_items SET name_ta = ? WHERE id = ? AND (name_ta IS NULL OR name_ta = '')");
-  for (const [id, nameTa] of tamilMap) {
-    updateTa.run(nameTa, id);
-  }
   return db;
 }
+
+const CLASSIC_CATEGORIES = [
+  { id: 'mcat_meals', name: 'Meals & Biryani', slug: 'meals', sort: 1 },
+  { id: 'mcat_rice', name: 'Rice Varieties / Noodles', slug: 'rice-noodles', sort: 2 },
+  { id: 'mcat_starters', name: 'Starters', slug: 'starters', sort: 3 },
+  { id: 'mcat_gravy', name: 'Gravy Items', slug: 'gravy', sort: 4 },
+];
+
+const CLASSIC_MENU = [
+  // Meals & Biryani
+  { id: 'mi_1', cat: 'mcat_meals', name: 'Meals', desc: 'Classic South Indian full meals.', img: 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?w=600', price: 11000, tax: 500, veg: 1, mods: ['Extra Sambar', 'Extra Rasam'] },
+  { id: 'mi_2', cat: 'mcat_meals', name: 'Briyani', desc: 'Classic aromatic chicken biryani.', img: 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=600', price: 14000, tax: 500, veg: 0, mods: ['Extra Raita', 'Extra Gravy'] },
+  { id: 'mi_3', cat: 'mcat_meals', name: '65 Briyani', desc: 'Biryani topped with crispy Chicken 65.', img: 'https://images.unsplash.com/photo-1589302168068-964664d93dc0?w=600', price: 15000, tax: 500, veg: 0, mods: ['Extra Raita', 'Spicy'] },
+  { id: 'mi_4', cat: 'mcat_meals', name: 'Kushka', desc: 'Plain fragrant biryani rice.', img: 'https://images.unsplash.com/photo-1633945274405-b6c8069047b0?w=600', price: 9000, tax: 500, veg: 1, mods: ['Extra Raita', 'Extra Salna'] },
+  { id: 'mi_5', cat: 'mcat_meals', name: 'Egg Extra', desc: 'Boiled egg add-on.', img: 'https://images.unsplash.com/photo-1482049016688-2d3e1b311543?w=600', price: 1500, tax: 500, veg: 0, mods: [] },
+
+  // Rice Varieties / Noodles
+  { id: 'mi_6', cat: 'mcat_rice', name: 'Chicken Rice', desc: 'Wok-tossed chicken fried rice.', img: 'https://images.unsplash.com/photo-1603133872878-684f208fb84b?w=600', price: 14000, tax: 500, veg: 0, mods: ['Schezwan +₹10', 'Less Spicy'] },
+  { id: 'mi_7', cat: 'mcat_rice', name: 'Egg Rice', desc: 'Street-style egg fried rice.', img: 'https://images.unsplash.com/photo-1512058564366-18510be2db19?w=600', price: 12000, tax: 500, veg: 0, mods: ['Schezwan +₹10', 'Less Spicy'] },
+  { id: 'mi_8', cat: 'mcat_rice', name: 'Paneer Rice', desc: 'Fried rice with soft paneer cubes.', img: 'https://images.unsplash.com/photo-1596797038530-2c107229654b?w=600', price: 15000, tax: 500, veg: 1, mods: ['Schezwan +₹10', 'Less Spicy'] },
+  { id: 'mi_9', cat: 'mcat_rice', name: 'Gobi Rice', desc: 'Crispy cauliflower fried rice.', img: 'https://images.unsplash.com/photo-1512058564366-18510be2db19?w=600', price: 15000, tax: 500, veg: 1, mods: ['Schezwan +₹10', 'Less Spicy'] },
+  { id: 'mi_10', cat: 'mcat_rice', name: 'Mushroom Rice', desc: 'Tossed mushroom fried rice.', img: 'https://images.unsplash.com/photo-1512058564366-18510be2db19?w=600', price: 15000, tax: 500, veg: 1, mods: ['Schezwan +₹10', 'Less Spicy'] },
+  { id: 'mi_11', cat: 'mcat_rice', name: 'Veg Rice', desc: 'Classic mixed vegetable fried rice.', img: 'https://images.unsplash.com/photo-1512058564366-18510be2db19?w=600', price: 11000, tax: 500, veg: 1, mods: ['Schezwan +₹10', 'Less Spicy'] },
+  { id: 'mi_12', cat: 'mcat_rice', name: 'Chicken Noodles', desc: 'Wok-tossed chicken noodles.', img: 'https://images.unsplash.com/photo-1585032226651-759b368d7246?w=600', price: 15000, tax: 500, veg: 0, mods: ['Schezwan +₹10', 'Less Spicy'] },
+  { id: 'mi_13', cat: 'mcat_rice', name: 'Egg Noodles', desc: 'Classic egg hakka noodles.', img: 'https://images.unsplash.com/photo-1585032226651-759b368d7246?w=600', price: 13000, tax: 500, veg: 0, mods: ['Schezwan +₹10', 'Less Spicy'] },
+  { id: 'mi_14', cat: 'mcat_rice', name: 'Paneer Noodles', desc: 'Tossed noodles with paneer.', img: 'https://images.unsplash.com/photo-1585032226651-759b368d7246?w=600', price: 16000, tax: 500, veg: 1, mods: ['Schezwan +₹10', 'Less Spicy'] },
+  { id: 'mi_15', cat: 'mcat_rice', name: 'Gobi Noodles', desc: 'Tossed noodles with crispy gobi.', img: 'https://images.unsplash.com/photo-1585032226651-759b368d7246?w=600', price: 16000, tax: 500, veg: 1, mods: ['Schezwan +₹10', 'Less Spicy'] },
+  { id: 'mi_16', cat: 'mcat_rice', name: 'Mushroom Noodles', desc: 'Tossed noodles with mushroom.', img: 'https://images.unsplash.com/photo-1585032226651-759b368d7246?w=600', price: 16000, tax: 500, veg: 1, mods: ['Schezwan +₹10', 'Less Spicy'] },
+  { id: 'mi_17', cat: 'mcat_rice', name: 'Veg Noodles', desc: 'Classic mixed vegetable noodles.', img: 'https://images.unsplash.com/photo-1585032226651-759b368d7246?w=600', price: 12000, tax: 500, veg: 1, mods: ['Schezwan +₹10', 'Less Spicy'] },
+
+  // Starters
+  { id: 'mi_18', cat: 'mcat_starters', name: 'Chicken 65', desc: 'Crispy South Indian spiced chicken bites.', img: 'https://images.unsplash.com/photo-1610057099443-fde8c4d50f91?w=600', price: 13000, tax: 500, veg: 0, mods: ['Boneless', 'Extra Spicy'] },
+  { id: 'mi_19', cat: 'mcat_starters', name: 'Chicken Leg 65', desc: 'Crispy fried spiced chicken drumstick.', img: 'https://images.unsplash.com/photo-1527477396000-e27163b481c2?w=600', price: 14000, tax: 500, veg: 0, mods: ['Spicy', 'Less Spicy'] },
+  { id: 'mi_20', cat: 'mcat_starters', name: 'Chicken Lollipop', desc: 'Crispy fried chicken lollipop.', img: 'https://images.unsplash.com/photo-1527477396000-e27163b481c2?w=600', price: 16000, tax: 500, veg: 0, mods: ['Extra Spicy'] },
+  { id: 'mi_21', cat: 'mcat_starters', name: 'Sauce Lollipop', desc: 'Chicken lollipop tossed in tangy sauce.', img: 'https://images.unsplash.com/photo-1527477396000-e27163b481c2?w=600', price: 18000, tax: 500, veg: 0, mods: ['Sweet & Spicy'] },
+  { id: 'mi_22', cat: 'mcat_starters', name: 'Chilli Chicken', desc: 'Indo-Chinese tossed chilli chicken.', img: 'https://images.unsplash.com/photo-1603894584373-5ac82b2ae398?w=600', price: 16000, tax: 500, veg: 0, mods: ['Dry', 'Semi-Gravy'] },
+  { id: 'mi_23', cat: 'mcat_starters', name: 'Pepper Chicken', desc: 'Crushed black pepper roasted chicken.', img: 'https://images.unsplash.com/photo-1610057099443-fde8c4d50f91?w=600', price: 16000, tax: 500, veg: 0, mods: ['Extra Pepper'] },
+  { id: 'mi_24', cat: 'mcat_starters', name: 'Dragon Chicken', desc: 'Crispy chicken strips in fiery dragon sauce.', img: 'https://images.unsplash.com/photo-1603894584373-5ac82b2ae398?w=600', price: 18000, tax: 500, veg: 0, mods: ['Spicy'] },
+  { id: 'mi_25', cat: 'mcat_starters', name: 'Ginger / Garlic Chicken', desc: 'Aromatic ginger garlic tossed chicken.', img: 'https://images.unsplash.com/photo-1610057099443-fde8c4d50f91?w=600', price: 16000, tax: 500, veg: 0, mods: ['Ginger', 'Garlic'] },
+  { id: 'mi_26', cat: 'mcat_starters', name: 'Gobi Manchurian', desc: 'Crispy cauliflower in Manchurian sauce.', img: 'https://images.unsplash.com/photo-1567188040759-fb8a883dc6d8?w=600', price: 17000, tax: 500, veg: 1, mods: ['Dry', 'Semi-Gravy'] },
+  { id: 'mi_27', cat: 'mcat_starters', name: 'Paneer Manchurian', desc: 'Soft paneer tossed in Manchurian sauce.', img: 'https://images.unsplash.com/photo-1567188040759-fb8a883dc6d8?w=600', price: 17000, tax: 500, veg: 1, mods: ['Dry', 'Semi-Gravy'] },
+  { id: 'mi_28', cat: 'mcat_starters', name: 'Mushroom Manchurian', desc: 'Crispy mushrooms in Manchurian glaze.', img: 'https://images.unsplash.com/photo-1567188040759-fb8a883dc6d8?w=600', price: 17000, tax: 500, veg: 1, mods: ['Dry', 'Semi-Gravy'] },
+  { id: 'mi_29', cat: 'mcat_starters', name: 'Gobi Pepper Fry', desc: 'Crispy gobi tossed with black pepper.', img: 'https://images.unsplash.com/photo-1567188040759-fb8a883dc6d8?w=600', price: 17000, tax: 500, veg: 1, mods: ['Extra Pepper'] },
+  { id: 'mi_30', cat: 'mcat_starters', name: 'Paneer Pepper Fry', desc: 'Paneer cubes sautéed with black pepper.', img: 'https://images.unsplash.com/photo-1567188040759-fb8a883dc6d8?w=600', price: 17000, tax: 500, veg: 1, mods: ['Extra Pepper'] },
+  { id: 'mi_31', cat: 'mcat_starters', name: 'Mushroom Pepper Fry', desc: 'Mushrooms sautéed with crushed pepper.', img: 'https://images.unsplash.com/photo-1567188040759-fb8a883dc6d8?w=600', price: 17000, tax: 500, veg: 1, mods: ['Extra Pepper'] },
+
+  // Gravy Items
+  { id: 'mi_32', cat: 'mcat_gravy', name: 'Chettinad Pepper Chicken Gravy', desc: 'Spicy Chettinad style pepper chicken gravy.', img: 'https://images.unsplash.com/photo-1603894584373-5ac82b2ae398?w=600', price: 16000, tax: 500, veg: 0, mods: ['Spicy', 'Medium'] },
+  { id: 'mi_33', cat: 'mcat_gravy', name: 'Butter Chicken', desc: 'Rich creamy tomato butter chicken gravy.', img: 'https://images.unsplash.com/photo-1603894584373-5ac82b2ae398?w=600', price: 19000, tax: 500, veg: 0, mods: ['Boneless', 'Extra Butter'] },
+  { id: 'mi_34', cat: 'mcat_gravy', name: 'Kadai Chicken', desc: 'Chicken cooked with bell peppers & kadai spices.', img: 'https://images.unsplash.com/photo-1603894584373-5ac82b2ae398?w=600', price: 18000, tax: 500, veg: 0, mods: ['Spicy', 'Medium'] },
+  { id: 'mi_35', cat: 'mcat_gravy', name: 'Paneer Butter Masala', desc: 'Velvety tomato-cashew gravy with paneer.', img: 'https://images.unsplash.com/photo-1631452180519-c014fe946bc7?w=600', price: 19000, tax: 500, veg: 1, mods: ['Sweet', 'Medium'] },
+  { id: 'mi_36', cat: 'mcat_gravy', name: 'Kadai Paneer', desc: 'Paneer tossed with capsicum and kadai masala.', img: 'https://images.unsplash.com/photo-1631452180519-c014fe946bc7?w=600', price: 18000, tax: 500, veg: 1, mods: ['Spicy', 'Medium'] },
+];
 
 function seedDatabase(db: DatabaseSync): void {
   const payCount = db.prepare('SELECT COUNT(*) as count FROM payment_options').get() as { count: number };
@@ -428,11 +465,10 @@ function seedDatabase(db: DatabaseSync): void {
   }
 
   const categories = [
-    { id: 'mcat_starters', name: 'Starters', slug: 'starters', sort: 1 },
-    { id: 'mcat_mains', name: 'Mains & Biryani', slug: 'mains', sort: 2 },
-    { id: 'mcat_breads', name: 'Breads & Pizza', slug: 'breads', sort: 3 },
-    { id: 'mcat_bev', name: 'Beverages', slug: 'beverages', sort: 4 },
-    { id: 'mcat_des', name: 'Desserts', slug: 'desserts', sort: 5 },
+    { id: 'mcat_meals', name: 'Meals & Biryani', slug: 'meals', sort: 1 },
+    { id: 'mcat_rice', name: 'Rice Varieties / Noodles', slug: 'rice-noodles', sort: 2 },
+    { id: 'mcat_starters', name: 'Starters', slug: 'starters', sort: 3 },
+    { id: 'mcat_gravy', name: 'Gravy Items', slug: 'gravy', sort: 4 },
   ];
   const insertCat = db.prepare(
     'INSERT INTO menu_categories (id, name, slug, sort_order) VALUES (?, ?, ?, ?)'
@@ -442,105 +478,49 @@ function seedDatabase(db: DatabaseSync): void {
   }
 
   const menu = [
-    {
-      id: 'mi_1',
-      cat: 'mcat_starters',
-      name: 'Paneer Tikka Platter',
-      desc: 'Char-grilled cottage cheese marinated in spiced yogurt with mint chutney.',
-      img: 'https://images.unsplash.com/photo-1567188040759-fb8a883dc6d8?w=600',
-      price: 29900,
-      tax: 500,
-      veg: 1,
-      mods: ['Extra Mint Chutney', 'Less Spicy'],
-    },
-    {
-      id: 'mi_2',
-      cat: 'mcat_starters',
-      name: 'Smoked Tandoori Chicken Wings',
-      desc: '6pc clay-oven roasted wings tossed in honey-chili glaze.',
-      img: 'https://images.unsplash.com/photo-1527477396000-e27163b481c2?w=600',
-      price: 34900,
-      tax: 500,
-      veg: 0,
-      mods: ['Mild', 'Medium', 'Extra Spicy'],
-    },
-    {
-      id: 'mi_3',
-      cat: 'mcat_mains',
-      name: 'Hyderabadi Veg Dum Biryani',
-      desc: 'Fragrant basmati rice slow-cooked with saffron, veggies, and raita.',
-      img: 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=600',
-      price: 32900,
-      tax: 500,
-      veg: 1,
-      mods: ['Extra Raita', 'No Onion'],
-    },
-    {
-      id: 'mi_4',
-      cat: 'mcat_mains',
-      name: 'Butter Chicken & Jeera Rice',
-      desc: 'Classic velvety tomato-fenugreek chicken curry with cumin basmati.',
-      img: 'https://images.unsplash.com/photo-1603894584373-5ac82b2ae398?w=600',
-      price: 42900,
-      tax: 500,
-      veg: 0,
-      mods: ['Boneless', 'Extra Butter'],
-    },
-    {
-      id: 'mi_5',
-      cat: 'mcat_breads',
-      name: 'Garlic Butter Naan Basket',
-      desc: '2pc tandoor-baked soft naan brushed with roasted garlic butter.',
-      img: 'https://images.unsplash.com/photo-1626074353765-517a681e40be?w=600',
-      price: 12900,
-      tax: 500,
-      veg: 1,
-      mods: ['No Garlic', 'Extra Crisp'],
-    },
-    {
-      id: 'mi_6',
-      cat: 'mcat_breads',
-      name: 'Margherita Wood-Fired Pizza',
-      desc: 'San Marzano tomato, fresh mozzarella, basil, and olive oil.',
-      img: 'https://images.unsplash.com/photo-1574071318508-1cdbab80d002?w=600',
-      price: 39900,
-      tax: 500,
-      veg: 1,
-      mods: ['Thin Crust', 'Extra Cheese'],
-    },
-    {
-      id: 'mi_7',
-      cat: 'mcat_bev',
-      name: 'Fresh Lime & Mint Cooler',
-      desc: 'Sparkling nimbu pani infused with crushed mint and black salt.',
-      img: 'https://images.unsplash.com/photo-1513558161293-cdaf765ed2fd?w=600',
-      price: 11900,
-      tax: 1200,
-      veg: 1,
-      mods: ['Sweet & Salted', 'No Sugar'],
-    },
-    {
-      id: 'mi_8',
-      cat: 'mcat_bev',
-      name: 'South Indian Filter Coffee',
-      desc: 'Traditional brass-davara brewed chicory coffee with frothy milk.',
-      img: 'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?w=600',
-      price: 9900,
-      tax: 1200,
-      veg: 1,
-      mods: ['Less Sugar', 'Strong'],
-    },
-    {
-      id: 'mi_9',
-      cat: 'mcat_des',
-      name: 'Warm Gulab Jamun with Ice Cream',
-      desc: '2pc golden khoya dumplings in cardamom syrup with vanilla scoop.',
-      img: 'https://images.unsplash.com/photo-1666190092159-3171cf0fbb12?w=600',
-      price: 17900,
-      tax: 500,
-      veg: 1,
-      mods: ['No Ice Cream', 'Extra Syrup'],
-    },
+    // Meals & Biryani
+    { id: 'mi_1', cat: 'mcat_meals', name: 'Meals', desc: 'Classic South Indian full meals.', img: 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?w=600', price: 11000, tax: 500, veg: 1, mods: ['Extra Sambar', 'Extra Rasam'] },
+    { id: 'mi_2', cat: 'mcat_meals', name: 'Briyani', desc: 'Classic aromatic chicken biryani.', img: 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=600', price: 14000, tax: 500, veg: 0, mods: ['Extra Raita', 'Extra Gravy'] },
+    { id: 'mi_3', cat: 'mcat_meals', name: '65 Briyani', desc: 'Biryani topped with crispy Chicken 65.', img: 'https://images.unsplash.com/photo-1589302168068-964664d93dc0?w=600', price: 15000, tax: 500, veg: 0, mods: ['Extra Raita', 'Spicy'] },
+    { id: 'mi_4', cat: 'mcat_meals', name: 'Kushka', desc: 'Plain fragrant biryani rice.', img: 'https://images.unsplash.com/photo-1633945274405-b6c8069047b0?w=600', price: 9000, tax: 500, veg: 1, mods: ['Extra Raita', 'Extra Salna'] },
+    { id: 'mi_5', cat: 'mcat_meals', name: 'Egg Extra', desc: 'Boiled egg add-on.', img: 'https://images.unsplash.com/photo-1482049016688-2d3e1b311543?w=600', price: 1500, tax: 500, veg: 0, mods: [] },
+
+    // Rice Varieties / Noodles
+    { id: 'mi_6', cat: 'mcat_rice', name: 'Chicken Rice', desc: 'Wok-tossed chicken fried rice.', img: 'https://images.unsplash.com/photo-1603133872878-684f208fb84b?w=600', price: 14000, tax: 500, veg: 0, mods: ['Schezwan +₹10', 'Less Spicy'] },
+    { id: 'mi_7', cat: 'mcat_rice', name: 'Egg Rice', desc: 'Street-style egg fried rice.', img: 'https://images.unsplash.com/photo-1512058564366-18510be2db19?w=600', price: 12000, tax: 500, veg: 0, mods: ['Schezwan +₹10', 'Less Spicy'] },
+    { id: 'mi_8', cat: 'mcat_rice', name: 'Paneer Rice', desc: 'Fried rice with soft paneer cubes.', img: 'https://images.unsplash.com/photo-1596797038530-2c107229654b?w=600', price: 15000, tax: 500, veg: 1, mods: ['Schezwan +₹10', 'Less Spicy'] },
+    { id: 'mi_9', cat: 'mcat_rice', name: 'Gobi Rice', desc: 'Crispy cauliflower fried rice.', img: 'https://images.unsplash.com/photo-1512058564366-18510be2db19?w=600', price: 15000, tax: 500, veg: 1, mods: ['Schezwan +₹10', 'Less Spicy'] },
+    { id: 'mi_10', cat: 'mcat_rice', name: 'Mushroom Rice', desc: 'Tossed mushroom fried rice.', img: 'https://images.unsplash.com/photo-1512058564366-18510be2db19?w=600', price: 15000, tax: 500, veg: 1, mods: ['Schezwan +₹10', 'Less Spicy'] },
+    { id: 'mi_11', cat: 'mcat_rice', name: 'Veg Rice', desc: 'Classic mixed vegetable fried rice.', img: 'https://images.unsplash.com/photo-1512058564366-18510be2db19?w=600', price: 11000, tax: 500, veg: 1, mods: ['Schezwan +₹10', 'Less Spicy'] },
+    { id: 'mi_12', cat: 'mcat_rice', name: 'Chicken Noodles', desc: 'Wok-tossed chicken noodles.', img: 'https://images.unsplash.com/photo-1585032226651-759b368d7246?w=600', price: 15000, tax: 500, veg: 0, mods: ['Schezwan +₹10', 'Less Spicy'] },
+    { id: 'mi_13', cat: 'mcat_rice', name: 'Egg Noodles', desc: 'Classic egg hakka noodles.', img: 'https://images.unsplash.com/photo-1585032226651-759b368d7246?w=600', price: 13000, tax: 500, veg: 0, mods: ['Schezwan +₹10', 'Less Spicy'] },
+    { id: 'mi_14', cat: 'mcat_rice', name: 'Paneer Noodles', desc: 'Tossed noodles with paneer.', img: 'https://images.unsplash.com/photo-1585032226651-759b368d7246?w=600', price: 16000, tax: 500, veg: 1, mods: ['Schezwan +₹10', 'Less Spicy'] },
+    { id: 'mi_15', cat: 'mcat_rice', name: 'Gobi Noodles', desc: 'Tossed noodles with crispy gobi.', img: 'https://images.unsplash.com/photo-1585032226651-759b368d7246?w=600', price: 16000, tax: 500, veg: 1, mods: ['Schezwan +₹10', 'Less Spicy'] },
+    { id: 'mi_16', cat: 'mcat_rice', name: 'Mushroom Noodles', desc: 'Tossed noodles with mushroom.', img: 'https://images.unsplash.com/photo-1585032226651-759b368d7246?w=600', price: 16000, tax: 500, veg: 1, mods: ['Schezwan +₹10', 'Less Spicy'] },
+    { id: 'mi_17', cat: 'mcat_rice', name: 'Veg Noodles', desc: 'Classic mixed vegetable noodles.', img: 'https://images.unsplash.com/photo-1585032226651-759b368d7246?w=600', price: 12000, tax: 500, veg: 1, mods: ['Schezwan +₹10', 'Less Spicy'] },
+
+    // Starters
+    { id: 'mi_18', cat: 'mcat_starters', name: 'Chicken 65', desc: 'Crispy South Indian spiced chicken bites.', img: 'https://images.unsplash.com/photo-1610057099443-fde8c4d50f91?w=600', price: 13000, tax: 500, veg: 0, mods: ['Boneless', 'Extra Spicy'] },
+    { id: 'mi_19', cat: 'mcat_starters', name: 'Chicken Leg 65', desc: 'Crispy fried spiced chicken drumstick.', img: 'https://images.unsplash.com/photo-1527477396000-e27163b481c2?w=600', price: 14000, tax: 500, veg: 0, mods: ['Spicy', 'Less Spicy'] },
+    { id: 'mi_20', cat: 'mcat_starters', name: 'Chicken Lollipop', desc: 'Crispy fried chicken lollipop.', img: 'https://images.unsplash.com/photo-1527477396000-e27163b481c2?w=600', price: 16000, tax: 500, veg: 0, mods: ['Extra Spicy'] },
+    { id: 'mi_21', cat: 'mcat_starters', name: 'Sauce Lollipop', desc: 'Chicken lollipop tossed in tangy sauce.', img: 'https://images.unsplash.com/photo-1527477396000-e27163b481c2?w=600', price: 18000, tax: 500, veg: 0, mods: ['Sweet & Spicy'] },
+    { id: 'mi_22', cat: 'mcat_starters', name: 'Chilli Chicken', desc: 'Indo-Chinese tossed chilli chicken.', img: 'https://images.unsplash.com/photo-1603894584373-5ac82b2ae398?w=600', price: 16000, tax: 500, veg: 0, mods: ['Dry', 'Semi-Gravy'] },
+    { id: 'mi_23', cat: 'mcat_starters', name: 'Pepper Chicken', desc: 'Crushed black pepper roasted chicken.', img: 'https://images.unsplash.com/photo-1610057099443-fde8c4d50f91?w=600', price: 16000, tax: 500, veg: 0, mods: ['Extra Pepper'] },
+    { id: 'mi_24', cat: 'mcat_starters', name: 'Dragon Chicken', desc: 'Crispy chicken strips in fiery dragon sauce.', img: 'https://images.unsplash.com/photo-1603894584373-5ac82b2ae398?w=600', price: 18000, tax: 500, veg: 0, mods: ['Spicy'] },
+    { id: 'mi_25', cat: 'mcat_starters', name: 'Ginger / Garlic Chicken', desc: 'Aromatic ginger garlic tossed chicken.', img: 'https://images.unsplash.com/photo-1610057099443-fde8c4d50f91?w=600', price: 16000, tax: 500, veg: 0, mods: ['Ginger', 'Garlic'] },
+    { id: 'mi_26', cat: 'mcat_starters', name: 'Gobi Manchurian', desc: 'Crispy cauliflower in Manchurian sauce.', img: 'https://images.unsplash.com/photo-1567188040759-fb8a883dc6d8?w=600', price: 17000, tax: 500, veg: 1, mods: ['Dry', 'Semi-Gravy'] },
+    { id: 'mi_27', cat: 'mcat_starters', name: 'Paneer Manchurian', desc: 'Soft paneer tossed in Manchurian sauce.', img: 'https://images.unsplash.com/photo-1567188040759-fb8a883dc6d8?w=600', price: 17000, tax: 500, veg: 1, mods: ['Dry', 'Semi-Gravy'] },
+    { id: 'mi_28', cat: 'mcat_starters', name: 'Mushroom Manchurian', desc: 'Crispy mushrooms in Manchurian glaze.', img: 'https://images.unsplash.com/photo-1567188040759-fb8a883dc6d8?w=600', price: 17000, tax: 500, veg: 1, mods: ['Dry', 'Semi-Gravy'] },
+    { id: 'mi_29', cat: 'mcat_starters', name: 'Gobi Pepper Fry', desc: 'Crispy gobi tossed with black pepper.', img: 'https://images.unsplash.com/photo-1567188040759-fb8a883dc6d8?w=600', price: 17000, tax: 500, veg: 1, mods: ['Extra Pepper'] },
+    { id: 'mi_30', cat: 'mcat_starters', name: 'Paneer Pepper Fry', desc: 'Paneer cubes sautéed with black pepper.', img: 'https://images.unsplash.com/photo-1567188040759-fb8a883dc6d8?w=600', price: 17000, tax: 500, veg: 1, mods: ['Extra Pepper'] },
+    { id: 'mi_31', cat: 'mcat_starters', name: 'Mushroom Pepper Fry', desc: 'Mushrooms sautéed with crushed pepper.', img: 'https://images.unsplash.com/photo-1567188040759-fb8a883dc6d8?w=600', price: 17000, tax: 500, veg: 1, mods: ['Extra Pepper'] },
+
+    // Gravy Items
+    { id: 'mi_32', cat: 'mcat_gravy', name: 'Chettinad Pepper Chicken Gravy', desc: 'Spicy Chettinad style pepper chicken gravy.', img: 'https://images.unsplash.com/photo-1603894584373-5ac82b2ae398?w=600', price: 16000, tax: 500, veg: 0, mods: ['Spicy', 'Medium'] },
+    { id: 'mi_33', cat: 'mcat_gravy', name: 'Butter Chicken', desc: 'Rich creamy tomato butter chicken gravy.', img: 'https://images.unsplash.com/photo-1603894584373-5ac82b2ae398?w=600', price: 19000, tax: 500, veg: 0, mods: ['Boneless', 'Extra Butter'] },
+    { id: 'mi_34', cat: 'mcat_gravy', name: 'Kadai Chicken', desc: 'Chicken cooked with bell peppers & kadai spices.', img: 'https://images.unsplash.com/photo-1603894584373-5ac82b2ae398?w=600', price: 18000, tax: 500, veg: 0, mods: ['Spicy', 'Medium'] },
+    { id: 'mi_35', cat: 'mcat_gravy', name: 'Paneer Butter Masala', desc: 'Velvety tomato-cashew gravy with paneer.', img: 'https://images.unsplash.com/photo-1631452180519-c014fe946bc7?w=600', price: 19000, tax: 500, veg: 1, mods: ['Sweet', 'Medium'] },
+    { id: 'mi_36', cat: 'mcat_gravy', name: 'Kadai Paneer', desc: 'Paneer tossed with capsicum and kadai masala.', img: 'https://images.unsplash.com/photo-1631452180519-c014fe946bc7?w=600', price: 18000, tax: 500, veg: 1, mods: ['Spicy', 'Medium'] },
   ];
 
   const insertItem = db.prepare(
