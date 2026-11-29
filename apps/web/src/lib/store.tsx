@@ -11,11 +11,21 @@ interface PosStoreValue {
 }
 
 const PosStoreContext = createContext<PosStoreValue | null>(null);
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL ||
-  (typeof window !== 'undefined'
-    ? `${window.location.protocol}//${window.location.hostname}:4001`
-    : 'http://localhost:4001');
+function resolveWebApiBase(): string {
+  if (process.env.NEXT_PUBLIC_API_URL) {
+    return process.env.NEXT_PUBLIC_API_URL;
+  }
+  if (typeof window !== 'undefined') {
+    const { protocol, hostname } = window.location;
+    if (hostname.endsWith('.onrender.com')) {
+      return `${protocol}//${hostname.replace('-web.', '-api.')}`;
+    }
+    return `${protocol}//${hostname}:4001`;
+  }
+  return 'http://localhost:4001';
+}
+
+const API_BASE = resolveWebApiBase();
 
 export function PosStoreProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<StaffUser | null>(null);

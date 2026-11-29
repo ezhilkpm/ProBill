@@ -27,13 +27,18 @@ export default function PosTerminalPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadTables = useCallback(async () => {
-    const [tRes, oRes] = await Promise.all([api.getTables(), api.getOrders()]);
-    setTables(tRes.tables);
-    setTakeawayOrders(
-      oRes.orders.filter(
-        (o) => o.orderType === 'TAKEAWAY' && o.status !== 'PAID' && o.status !== 'CANCELLED'
-      )
-    );
+    try {
+      const [tRes, oRes] = await Promise.all([api.getTables(), api.getOrders()]);
+      setTables(tRes.tables);
+      setTakeawayOrders(
+        oRes.orders.filter(
+          (o) => o.orderType === 'TAKEAWAY' && o.status !== 'PAID' && o.status !== 'CANCELLED'
+        )
+      );
+      setErrorMsg(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to load tables from API');
+    }
   }, [api]);
 
   const loadMenu = useCallback(async () => {
