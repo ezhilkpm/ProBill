@@ -1,0 +1,54 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/mobile/**'
+      - 'packages/shared/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install dependencies & build shared
+        run: |
+          npm install
+          npm run build:shared
+
+      - name: Prebuild & Assemble Release APK
+        env:
+          EXPO_PUBLIC_API_URL: https://bistropos-api-vky7.onrender.com
+          CI: '1'
+        run: |
+          cd apps/mobile
+          npx expo prebuild --platform android --clean
+          cd android
+          ./gradlew assembleRelease
+
+      - name: Rename APK
+        run: cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk bistropos.apk
+
+      - name: Upload Release APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: BistroPOS Android APK
+          files: bistropos.apk
+          overwrite_files: true

@@ -2065,18 +2065,31 @@ export default function AdminPage() {
           </div>
 
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <h2 style={{ margin: 0, fontSize: 18 }}>📦 Export Android APK (`@amazon-model/mobile`)</h2>
+            <h2 style={{ margin: 0, fontSize: 18 }}>📦 Direct Android APK Download (`@amazon-model/mobile`)</h2>
             <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
-              Configured with Android package <code>com.bistropos.mobile</code> in <code>apps/mobile/app.json</code> and <code>apps/mobile/eas.json</code> pointing to <code>{apiBase}</code>.
+              Download and install the standalone Android APK (<code>com.bistropos.mobile</code>) connected to <code>{apiBase}</code>.
             </div>
-            <pre style={{ background: '#131921', color: '#f8fafc', padding: 12, borderRadius: 8, fontSize: 12, overflowX: 'auto', margin: 0 }}>
-{`cd apps/mobile
-npm install -g eas-cli
-eas login
-eas build -p android --profile preview`}
-            </pre>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <a
+                href="https://github.com/ezhilkpm/ProBill/releases/latest/download/bistropos.apk"
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-primary"
+              >
+                ⬇️ Download Direct APK (bistropos.apk)
+              </a>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() =>
+                  setMobileShareUrl('https://github.com/ezhilkpm/ProBill/releases/latest/download/bistropos.apk')
+                }
+              >
+                📱 Show APK Download QR Above
+              </button>
+            </div>
             <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
-              For static web export: <code>npm run export:web --workspace=@amazon-model/mobile</code> (outputs <code>apps/mobile/dist</code>).
+              Built automatically by GitHub Actions (<code>.github/workflows/build-apk.yml</code>) on every mobile update.
             </div>
           </div>
         </div>
