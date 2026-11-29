@@ -7,6 +7,7 @@ import {
   type BillSettings,
   type Coupon,
   type DiningTable,
+  type DishIngredient,
   type KitchenStation,
   type MenuCategory,
   type MenuItem,
@@ -18,6 +19,7 @@ import {
   type StaffPayrollRecord,
   type StaffRole,
   type StaffUser,
+  type StockIngredient,
 } from '@amazon-model/shared';
 import { PrintableReceipt } from '@/components/PrintableReceipt';
 import { usePosStore } from '@/lib/store';
@@ -74,6 +76,11 @@ export default function AdminPage() {
   const [newItemImg, setNewItemImg] = useState('');
   const [newItemVeg, setNewItemVeg] = useState(true);
   const [editingMenuItem, setEditingMenuItem] = useState<MenuItem | null>(null);
+  const [aiModalItem, setAiModalItem] = useState<MenuItem | null>(null);
+  const [recipesMap, setRecipesMap] = useState<Record<string, DishIngredient[]>>({});
+  const [stockIngredients, setStockIngredients] = useState<StockIngredient[]>([]);
+  const [newIngId, setNewIngId] = useState('');
+  const [newIngQty, setNewIngQty] = useState('100');
   const [aiBusyId, setAiBusyId] = useState<string | null>(null);
 
   // New Table form
@@ -129,7 +136,7 @@ export default function AdminPage() {
   const [payNotes, setPayNotes] = useState('');
 
   const loadAll = useCallback(async () => {
-    const [mRes, tRes, cRes, sRes, pRes, oRes, aRes] = await Promise.all([
+    const [mRes, tRes, cRes, sRes, pRes, oRes, aRes, rRes, stRes] = await Promise.all([
       api.getMenu({ includeUnavailable: true }),
       api.getTables(true),
       api.getConfig(),
@@ -137,6 +144,8 @@ export default function AdminPage() {
       api.getPayroll(),
       api.getOrders(),
       api.getStaffAnalytics(logStaffFilter || undefined),
+      api.getMenuRecipes(),
+      api.getStock(),
     ]);
     setCategories(mRes.categories);
     setMenuItems(mRes.items);
@@ -148,10 +157,15 @@ export default function AdminPage() {
     setOrders(oRes.orders);
     setActivityLogs(aRes.logs);
     setEfficiencyMetrics(aRes.metrics);
+    setRecipesMap(rRes.recipes);
+    setStockIngredients(stRes.ingredients);
+    if (!newIngId && stRes.ingredients.length > 0) {
+      setNewIngId(stRes.ingredients[0].id);
+    }
     if (!payStaffId && sRes.staff.length > 0) {
       setPayStaffId(sRes.staff[0].id);
     }
-  }, [api, payStaffId, logStaffFilter]);
+  }, [api, payStaffId, logStaffFilter, newIngId]);
 
   useEffect(() => {
     void loadAll();
@@ -791,103 +805,104 @@ export default function AdminPage() {
                 {aiBusyId === 'ALL' ? '🤖 Validating All...' : '🤖 Gemini AI Validate All Items'}
               </button>
             </div>
-            {menuItems.map((item) => (
-              <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 12, borderBottom: '1px solid #eee', paddingBottom: 10, flexWrap: 'wrap' }}>
-                <img src={item.imageUrl} alt={item.name} style={{ width: 52, height: 52, borderRadius: 6, objectFit: 'cover' }} />
-                <div style={{ flex: 1, minWidth: 190 }}>
-                  <div style={{ fontWeight: 700 }}>
-                    {item.name} {item.nameTa ? `· ${item.nameTa}` : ''}
+            {menuItems.map((item) => {
+              const dishIngs = recipesMap[item.id] || [];
+              return (
+                <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 12, borderBottom: '1px solid #eee', paddingBottom: 10, flexWrap: 'wrap' }}>
+                  <img src={item.imageUrl} alt={item.name} style={{ width: 52, height: 52, borderRadius: 6, objectFit: 'cover' }} />
+                  <div style={{ flex: 1, minWidth: 200 }}>
+                    <div style={{ fontWeight: 700 }}>
+                      {item.name} {item.nameTa ? `· ${item.nameTa}` : ''}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                      {item.categoryName} · {item.kitchenStation || 'Main Kitchen'} · {formatCurrency(item.priceCents)} · GST {(item.taxRateBps / 100).toFixed(0)}%
+                    </div>
+                    <div style={{ fontSize: 11, color: dishIngs.length > 0 ? '#007600' : '#b76e00' }}>
+                      🧂 {dishIngs.length > 0
+                        ? dishIngs.map((d) => `${d.ingredientName} (${d.qtyPerPortion}${d.unit})`).join(', ')
+                        : 'No ingredients linked yet'}
+                    </div>
                   </div>
-                  <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
-                    {item.categoryName} · {item.kitchenStation || 'Main Kitchen'} · {formatCurrency(item.priceCents)} · GST {(item.taxRateBps / 100).toFixed(0)}%
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      onClick={() => setAiModalItem(item)}
+                      className="btn btn-secondary"
+                      style={{ fontSize: 12, fontWeight: 700 }}
+                    >
+                      🤖 Gemini AI
+                    </button>
+                    <button
+                      onClick={() => setEditingMenuItem(item)}
+                      className="btn btn-primary"
+                      style={{ fontSize: 12 }}
+                    >
+                      ✏️ Edit
+                    </button>
+                    <button onClick={() => handleToggleMenu(item)} className="btn btn-secondary" style={{ fontSize: 12 }}>
+                      {item.isAvailable ? '✅ Enabled' : '🚫 Disabled'}
+                    </button>
+                    <button onClick={() => handleDeleteMenu(item.id)} className="btn btn-secondary" style={{ fontSize: 12, color: '#b12704' }}>
+                      🗑️ Delete
+                    </button>
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <button
-                    onClick={() => setEditingMenuItem(item)}
-                    className="btn btn-primary"
-                    style={{ fontSize: 12 }}
-                  >
-                    ✏️ Edit Dish
-                  </button>
-                  <button
-                    disabled={aiBusyId === item.id}
-                    onClick={async () => {
-                      setAiBusyId(item.id);
-                      try {
-                        const res = await api.aiValidateMenuItem(item.id, 'name');
-                        await loadAll();
-                        notify(`${res.source}: ${res.report.join(' | ')}`);
-                      } finally {
-                        setAiBusyId(null);
-                      }
-                    }}
-                    className="btn btn-secondary"
-                    style={{ fontSize: 11 }}
-                  >
-                    ✨ AI Name/தமிழ்
-                  </button>
-                  <button
-                    disabled={aiBusyId === item.id}
-                    onClick={async () => {
-                      setAiBusyId(item.id);
-                      try {
-                        const res = await api.aiValidateMenuItem(item.id, 'image');
-                        await loadAll();
-                        notify(`${res.source}: ${res.report.join(' | ')}`);
-                      } finally {
-                        setAiBusyId(null);
-                      }
-                    }}
-                    className="btn btn-secondary"
-                    style={{ fontSize: 11 }}
-                  >
-                    🖼️ AI Image
-                  </button>
-                  <button
-                    disabled={aiBusyId === item.id}
-                    onClick={async () => {
-                      setAiBusyId(item.id);
-                      try {
-                        const res = await api.aiValidateMenuItem(item.id, 'ingredients');
-                        await loadAll();
-                        notify(`${res.source}: ${res.report.join(' | ')}`);
-                      } finally {
-                        setAiBusyId(null);
-                      }
-                    }}
-                    className="btn btn-secondary"
-                    style={{ fontSize: 11 }}
-                  >
-                    🧂 AI Ingredients
-                  </button>
-                  <button
-                    disabled={aiBusyId === item.id}
-                    onClick={async () => {
-                      setAiBusyId(item.id);
-                      try {
-                        const res = await api.aiValidateMenuItem(item.id, 'all');
-                        await loadAll();
-                        notify(`${res.source}: ${res.report.join(' | ')}`);
-                      } finally {
-                        setAiBusyId(null);
-                      }
-                    }}
-                    className="btn btn-secondary"
-                    style={{ fontSize: 11, fontWeight: 700 }}
-                  >
-                    🤖 AI All
-                  </button>
-                  <button onClick={() => handleToggleMenu(item)} className="btn btn-secondary" style={{ fontSize: 11 }}>
-                    {item.isAvailable ? '✅ Enabled' : '🚫 Disabled'}
-                  </button>
-                  <button onClick={() => handleDeleteMenu(item.id)} className="btn btn-secondary" style={{ fontSize: 11, color: '#b12704' }}>
-                    🗑️ Delete
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
+
+          {aiModalItem && (
+            <div
+              style={{
+                position: 'fixed',
+                inset: 0,
+                background: 'rgba(0,0,0,0.55)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 16,
+                zIndex: 60,
+              }}
+            >
+              <div className="card" style={{ width: '100%', maxWidth: 440, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <h2 style={{ margin: 0, fontSize: 18 }}>🤖 Gemini AI Validation — {aiModalItem.name}</h2>
+                <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
+                  Choose what Gemini AI should validate or prepare for this dish:
+                </div>
+                {(
+                  [
+                    { mode: 'name' as const, label: '✨ Validate Dish Name & Tamil Name' },
+                    { mode: 'image' as const, label: '🖼️ Validate / Fix Dish Image' },
+                    { mode: 'ingredients' as const, label: '🧂 Prepare Raw Ingredients & Recipe' },
+                    { mode: 'all' as const, label: '🤖 Validate All (Name + Tamil + Image + Ingredients)' },
+                  ]
+                ).map((opt) => (
+                  <button
+                    key={opt.mode}
+                    type="button"
+                    disabled={aiBusyId === aiModalItem.id}
+                    className={opt.mode === 'all' ? 'btn btn-primary' : 'btn btn-secondary'}
+                    style={{ textAlign: 'left' }}
+                    onClick={async () => {
+                      setAiBusyId(aiModalItem.id);
+                      try {
+                        const res = await api.aiValidateMenuItem(aiModalItem.id, opt.mode);
+                        setAiModalItem(res.item);
+                        await loadAll();
+                        notify(`${res.source}: ${res.report.join(' | ')}`);
+                      } finally {
+                        setAiBusyId(null);
+                      }
+                    }}
+                  >
+                    {aiBusyId === aiModalItem.id ? '⏳ Running Gemini AI...' : opt.label}
+                  </button>
+                ))}
+                <button type="button" className="btn btn-secondary" onClick={() => setAiModalItem(null)}>
+                  Close
+                </button>
+              </div>
+            </div>
+          )}
 
           {editingMenuItem && (
             <div
@@ -1014,6 +1029,87 @@ export default function AdminPage() {
                     <input type="checkbox" checked={editingMenuItem.isAvailable} onChange={(e) => setEditingMenuItem({ ...editingMenuItem, isAvailable: e.target.checked })} />
                     Available
                   </label>
+                </div>
+
+                <div style={{ borderTop: '1px solid #eee', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                    <strong style={{ fontSize: 13 }}>🧂 Dish Ingredients (per 1 portion)</strong>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: 11 }}
+                      onClick={async () => {
+                        const res = await api.aiValidateMenuItem(editingMenuItem.id, 'ingredients');
+                        await loadAll();
+                        notify(`${res.source}: ${res.report.join(' | ')}`);
+                      }}
+                    >
+                      🤖 AI Prepare Ingredients
+                    </button>
+                  </div>
+                  {(recipesMap[editingMenuItem.id] || []).length === 0 ? (
+                    <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>No ingredients added yet.</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {(recipesMap[editingMenuItem.id] || []).map((ing) => (
+                        <div key={ing.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, background: '#f7fafa', padding: '5px 8px', borderRadius: 6 }}>
+                          <span>
+                            <strong>{ing.ingredientName}</strong> — {ing.qtyPerPortion} {ing.unit}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ fontSize: 11, color: '#b12704', padding: '2px 8px' }}
+                            onClick={async () => {
+                              await api.deleteDishIngredient(editingMenuItem.id, ing.id);
+                              await loadAll();
+                            }}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <select
+                      className="input"
+                      style={{ flex: 1, minWidth: 160 }}
+                      value={newIngId}
+                      onChange={(e) => setNewIngId(e.target.value)}
+                    >
+                      {stockIngredients.map((si) => (
+                        <option key={si.id} value={si.id}>
+                          {si.name} ({si.unit})
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      className="input"
+                      style={{ width: 90 }}
+                      type="number"
+                      min="1"
+                      placeholder="Qty"
+                      value={newIngQty}
+                      onChange={(e) => setNewIngQty(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: 12 }}
+                      onClick={async () => {
+                        if (!newIngId) return;
+                        await api.upsertDishIngredient(editingMenuItem.id, {
+                          ingredientId: newIngId,
+                          qtyPerPortion: Math.max(1, Number(newIngQty || 100)),
+                        });
+                        await loadAll();
+                        notify('Ingredient added to dish!');
+                      }}
+                    >
+                      + Add Ingredient
+                    </button>
+                  </div>
                 </div>
                 <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                   <button
