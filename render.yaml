@@ -23,3 +23,18 @@ services:
         value: 22.14.0
       - key: NEXT_PUBLIC_API_URL
         sync: false
+
+  - type: web
+    name: bistropos-mobile
+    runtime: static
+    buildCommand: npm install && npm run build:shared && npm run export:web --workspace=@amazon-model/mobile
+    staticPublishPath: apps/mobile/dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: EXPO_PUBLIC_API_URL
+        value: https://bistropos-api-vky7.onrender.com

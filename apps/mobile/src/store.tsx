@@ -25,8 +25,16 @@ interface MobilePosValue {
 const MobilePosContext = createContext<MobilePosValue | null>(null);
 
 function resolveApiBase(): string {
-  if (process.env.EXPO_PUBLIC_API_URL) {
-    return process.env.EXPO_PUBLIC_API_URL;
+  const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/+$/, '');
+  if (envUrl && /^https?:\/\//i.test(envUrl)) {
+    return envUrl;
+  }
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    const { protocol, hostname } = window.location;
+    if (hostname.endsWith('.onrender.com')) {
+      return `${protocol}//${hostname.replace('-mobile', '-api')}`;
+    }
+    return `${protocol}//${hostname}:4001`;
   }
   const hostUri = Constants.expoConfig?.hostUri;
   if (hostUri) {
