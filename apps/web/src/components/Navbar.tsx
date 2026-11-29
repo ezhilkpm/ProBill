@@ -73,13 +73,13 @@ export function Navbar() {
             </span>
           </Link>
           <nav style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, flexWrap: 'wrap' }}>
-            {navLink('/', 'Tables & POS')}
-            {navLink('/kds', 'Kitchen (KDS)')}
-            {navLink('/biller', 'Biller')}
+            {navLink('/', '🍽️ Tables (POS)')}
+            {navLink('/kds', '🍳 Kitchen (KDS)')}
+            {navLink('/biller', '🧾 Biller (PAY)')}
             {navLink('/delivery', '🛍️ Delivery')}
             {navLink('/stock', '📦 Stock')}
             {navLink('/monitor', '⏱️ Monitor')}
-            {navLink('/reports', 'Daily Reports')}
+            {navLink('/reports', '📊 Reports')}
             {navLink('/admin', '⚙️ Admin')}
           </nav>
         </div>

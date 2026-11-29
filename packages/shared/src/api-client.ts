@@ -122,8 +122,13 @@ export class RestaurantApiClient {
     );
   }
 
-  createTable(input: { tableNumber: string; zone: string; capacity: number }): Promise<{ table: DiningTable }> {
-    return this.request<{ table: DiningTable }>('/admin/tables', {
+  createTable(input: {
+    tableNumber: string;
+    zone: string;
+    capacity: number;
+    count?: number;
+  }): Promise<{ table: DiningTable; tables?: DiningTable[] }> {
+    return this.request<{ table: DiningTable; tables?: DiningTable[] }>('/admin/tables', {
       method: 'POST',
       body: JSON.stringify(input),
     });

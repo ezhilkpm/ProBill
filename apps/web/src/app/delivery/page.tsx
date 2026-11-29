@@ -1,19 +1,50 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { formatCurrency, type RestaurantOrder } from '@amazon-model/shared';
+import { playPortalTone } from '@/lib/audio';
 import { usePosStore } from '@/lib/store';
 
 export default function DeliveryCounterPage() {
   const { api } = usePosStore();
   const [orders, setOrders] = useState<RestaurantOrder[]>([]);
+  const [deliveryAlert, setDeliveryAlert] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const seenReadyIdsRef = useRef<Set<string>>(new Set());
+  const initializedRef = useRef(false);
+  const toneEnabledRef = useRef(true);
 
   const loadOrders = useCallback(async () => {
-    const res = await api.getOrders();
-    setOrders(
-      res.orders.filter((o) => o.orderType === 'TAKEAWAY' && o.status !== 'CANCELLED')
+    const [res, cfg] = await Promise.all([api.getOrders(), api.getConfig().catch(() => null)]);
+    if (cfg) {
+      toneEnabledRef.current = cfg.billSettings.enableStaffAlertTone ?? true;
+    }
+    const list = res.orders.filter((o) => o.orderType === 'TAKEAWAY' && o.status !== 'CANCELLED');
+    const readyList = list.filter(
+      (o) =>
+        !o.deliveredAt &&
+        Boolean(o.paidAt) &&
+        o.items.length > 0 &&
+        o.items.every((i) => i.kotStatus === 'READY' || i.kotStatus === 'SERVED')
     );
+
+    const nextIds = new Set<string>();
+    const newlyReady: string[] = [];
+    for (const o of readyList) {
+      nextIds.add(o.id);
+      if (initializedRef.current && !seenReadyIdsRef.current.has(o.id)) {
+        newlyReady.push(o.tokenNumber || o.billNumber);
+      }
+    }
+    seenReadyIdsRef.current = nextIds;
+    initializedRef.current = true;
+
+    if (newlyReady.length > 0) {
+      if (toneEnabledRef.current) playPortalTone('delivery');
+      setDeliveryAlert(`🔔 TOKEN READY FOR PICKUP: ${newlyReady.join(', ')}`);
+    }
+
+    setOrders(list);
   }, [api]);
 
   useEffect(() => {
@@ -67,6 +98,26 @@ export default function DeliveryCounterPage() {
           🔄 Refresh
         </button>
       </div>
+
+      {deliveryAlert && (
+        <div
+          className="card"
+          style={{
+            background: '#dcfce7',
+            border: '2px solid #16a34a',
+            color: '#166534',
+            fontWeight: 800,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}
+        >
+          <span>{deliveryAlert}</span>
+          <button onClick={() => setDeliveryAlert(null)} className="btn btn-secondary" style={{ fontSize: 12 }}>
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="card" style={{ background: '#fce8e6', color: '#b12704', fontWeight: 600 }}>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   formatCurrency,
   type AdminConfig,
@@ -8,6 +8,7 @@ import {
   type RestaurantOrder,
 } from '@amazon-model/shared';
 import { PrintableReceipt } from '@/components/PrintableReceipt';
+import { playPortalTone } from '@/lib/audio';
 import { usePosStore } from '@/lib/store';
 
 type MonitorState = 'IDLE' | 'MONITORING' | 'RECEIVED';
@@ -38,11 +39,42 @@ export default function BillerPage() {
   const [cardRef, setCardRef] = useState('');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const seenBilledIdsRef = useRef<Set<string>>(new Set());
+  const seenUpiAlertsRef = useRef<Set<string>>(new Set());
+  const billerInitRef = useRef(false);
 
   const loadOrders = useCallback(async () => {
     const [res, cfg] = await Promise.all([api.getOrders(), api.getConfig()]);
     setOrders(res.orders);
     setConfig(cfg);
+
+    const toneEnabled = cfg.billSettings.enableStaffAlertTone ?? true;
+    const nextBilled = new Set<string>();
+    const nextUpi = new Set<string>();
+    let shouldBeep = false;
+
+    for (const o of res.orders) {
+      if (o.status === 'BILLED') {
+        nextBilled.add(o.id);
+        if (billerInitRef.current && !seenBilledIdsRef.current.has(o.id)) {
+          shouldBeep = true;
+          setStatusMsg(`🔔 New bill received at Biller Desk: ${o.billNumber} (${o.tableNumber || o.tokenNumber || o.orderType})`);
+        }
+      }
+      if (o.upiAlertAt && o.status !== 'PAID' && o.status !== 'CANCELLED') {
+        const key = `${o.id}:${o.upiAlertAt}`;
+        nextUpi.add(key);
+        if (billerInitRef.current && !seenUpiAlertsRef.current.has(key)) {
+          shouldBeep = true;
+        }
+      }
+    }
+    seenBilledIdsRef.current = nextBilled;
+    seenUpiAlertsRef.current = nextUpi;
+    billerInitRef.current = true;
+    if (shouldBeep && toneEnabled) {
+      playPortalTone('biller');
+    }
     if (selectedOrder) {
       const updated = res.orders.find((o) => o.id === selectedOrder.id);
       if (updated) setSelectedOrder(updated);

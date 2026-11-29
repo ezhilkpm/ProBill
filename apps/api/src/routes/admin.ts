@@ -223,24 +223,57 @@ export function createAdminRouter(db: DatabaseSync): Router {
 
   // Tables CRUD
   router.post('/tables', (req, res) => {
-    const { tableNumber, zone, capacity } = req.body as {
+    const { tableNumber, zone, capacity, count } = req.body as {
       tableNumber?: string;
       zone?: string;
       capacity?: number;
+      count?: number;
     };
     if (!tableNumber?.trim()) {
       res.status(400).json({ error: 'tableNumber is required' });
       return;
     }
-    const id = `tbl_${crypto.randomUUID().slice(0, 8)}`;
-    db.prepare(
-      'INSERT INTO dining_tables (id, table_number, zone, capacity, status, is_active) VALUES (?, ?, ?, ?, ?, 1)'
-    ).run(id, tableNumber.trim().toUpperCase(), zone?.trim() || 'Main Hall', Number(capacity || 4), 'AVAILABLE');
 
-    const table = db
-      .prepare('SELECT id, table_number as tableNumber, zone, capacity, status, is_active as isActive FROM dining_tables WHERE id = ?')
-      .get(id) as unknown as DiningTable;
-    res.status(201).json({ table: { ...table, isActive: Boolean(table.isActive), activeOrderId: null } });
+    const totalCount = Math.min(50, Math.max(1, Math.round(Number(count || 1))));
+    const raw = tableNumber.trim().toUpperCase();
+    const zoneVal = zone?.trim() || 'Main Hall';
+    const capVal = Math.max(1, Math.round(Number(capacity || 4)));
+
+    const existingRows = db.prepare('SELECT table_number FROM dining_tables').all() as { table_number: string }[];
+    const existingSet = new Set(existingRows.map((r) => r.table_number.toUpperCase()));
+
+    const created: DiningTable[] = [];
+    const insertStmt = db.prepare(
+      'INSERT INTO dining_tables (id, table_number, zone, capacity, status, is_active) VALUES (?, ?, ?, ?, ?, 1)'
+    );
+
+    if (totalCount === 1 && !existingSet.has(raw)) {
+      const id = `tbl_${crypto.randomUUID().slice(0, 8)}`;
+      insertStmt.run(id, raw, zoneVal, capVal, 'AVAILABLE');
+      const table = db
+        .prepare('SELECT id, table_number as tableNumber, zone, capacity, status, is_active as isActive FROM dining_tables WHERE id = ?')
+        .get(id) as unknown as DiningTable;
+      created.push({ ...table, isActive: Boolean(table.isActive), activeOrderId: null });
+    } else {
+      const match = /^(.*?)(\d+)$/.exec(raw);
+      const prefix = match ? match[1] : `${raw}-`;
+      let num = match ? Number(match[2]) : 1;
+
+      while (created.length < totalCount) {
+        const candidate = `${prefix}${num}`;
+        num++;
+        if (existingSet.has(candidate)) continue;
+        existingSet.add(candidate);
+        const id = `tbl_${crypto.randomUUID().slice(0, 8)}`;
+        insertStmt.run(id, candidate, zoneVal, capVal, 'AVAILABLE');
+        const table = db
+          .prepare('SELECT id, table_number as tableNumber, zone, capacity, status, is_active as isActive FROM dining_tables WHERE id = ?')
+          .get(id) as unknown as DiningTable;
+        created.push({ ...table, isActive: Boolean(table.isActive), activeOrderId: null });
+      }
+    }
+
+    res.status(201).json({ table: created[0], tables: created });
   });
 
   router.patch('/tables/:id', (req, res) => {

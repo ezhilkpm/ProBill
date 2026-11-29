@@ -2,35 +2,8 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { KotStatus, OrderItem, RestaurantOrder } from '@amazon-model/shared';
+import { playPortalTone } from '@/lib/audio';
 import { usePosStore } from '@/lib/store';
-
-function playKitchenBell(): void {
-  const g = globalThis as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext };
-  const Ctx = g.AudioContext || g.webkitAudioContext;
-  if (!Ctx) return;
-  try {
-    const ctx = new Ctx();
-    const notes = [
-      { freq: 783.99, dur: 0.14, delay: 0 },
-      { freq: 1046.5, dur: 0.22, delay: 0.17 },
-    ];
-    for (const n of notes) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(n.freq, ctx.currentTime + n.delay);
-      gain.gain.setValueAtTime(0.001, ctx.currentTime + n.delay);
-      gain.gain.exponentialRampToValueAtTime(0.28, ctx.currentTime + n.delay + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + n.delay + n.dur);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(ctx.currentTime + n.delay);
-      osc.stop(ctx.currentTime + n.delay + n.dur + 0.02);
-    }
-  } catch {
-    // Ignore browser autoplay restrictions
-  }
-}
 
 const STATIONS = [
   'All Kitchens',
@@ -89,7 +62,7 @@ export default function KdsPage() {
     initializedRef.current = true;
 
     if (newlyArrivedLabels.length > 0) {
-      if (toneEnabledRef.current) playKitchenBell();
+      if (toneEnabledRef.current) playPortalTone('kitchen');
       setKitchenAlert(`🔔 NEW KITCHEN ORDER: ${newlyArrivedLabels.slice(0, 3).join(' · ')}`);
     }
 

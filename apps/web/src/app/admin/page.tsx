@@ -45,9 +45,10 @@ export default function AdminPage() {
   const [newItemVeg, setNewItemVeg] = useState(true);
 
   // New Table form
-  const [newTableNum, setNewTableNum] = useState('');
+  const [newTableNum, setNewTableNum] = useState('TB-1');
   const [newTableZone, setNewTableZone] = useState('Main Hall');
   const [newTableCap, setNewTableCap] = useState('4');
+  const [newTableCount, setNewTableCount] = useState('1');
 
   // New Coupon form
   const [newCouponCode, setNewCouponCode] = useState('');
@@ -181,14 +182,18 @@ export default function AdminPage() {
   const handleAddTable = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTableNum.trim()) return;
-    await api.createTable({
+    const count = Math.min(50, Math.max(1, Math.round(Number(newTableCount || 1))));
+    const res = await api.createTable({
       tableNumber: newTableNum,
       zone: newTableZone,
       capacity: Number(newTableCap || 4),
+      count,
     });
     setNewTableNum('');
+    setNewTableCount('1');
     await loadAll();
-    notify('Table added!');
+    const createdList = res.tables?.map((t) => t.tableNumber).join(', ') || res.table.tableNumber;
+    notify(`Created ${res.tables?.length || 1} table(s): ${createdList}`);
   };
 
   const handleToggleTable = async (t: DiningTable) => {
@@ -692,12 +697,58 @@ export default function AdminPage() {
 
       {tab === 'tables' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <form onSubmit={handleAddTable} className="card" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <strong style={{ width: '100%' }}>+ Add Dining Table</strong>
-            <input className="input" style={{ width: 130 }} placeholder="Table # (e.g. T5)" value={newTableNum} onChange={(e) => setNewTableNum(e.target.value)} required />
-            <input className="input" style={{ width: 160 }} placeholder="Zone" value={newTableZone} onChange={(e) => setNewTableZone(e.target.value)} />
-            <input className="input" style={{ width: 100 }} placeholder="Seats" value={newTableCap} onChange={(e) => setNewTableCap(e.target.value)} />
-            <button type="submit" className="btn btn-primary">Add Table</button>
+          <form onSubmit={handleAddTable} className="card" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <strong style={{ width: '100%' }}>+ Add Dining Table (Single or Bulk Incremental)</strong>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+              Table Name / Display Name *
+              <input
+                className="input"
+                style={{ width: 170 }}
+                placeholder="e.g. TB-1 or Table-1"
+                value={newTableNum}
+                onChange={(e) => setNewTableNum(e.target.value)}
+                required
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+              Zone / Area
+              <input
+                className="input"
+                style={{ width: 160 }}
+                placeholder="Main Hall"
+                value={newTableZone}
+                onChange={(e) => setNewTableZone(e.target.value)}
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+              Seats per Table
+              <input
+                className="input"
+                style={{ width: 110 }}
+                type="number"
+                min="1"
+                value={newTableCap}
+                onChange={(e) => setNewTableCap(e.target.value)}
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+              Table Count to Create
+              <input
+                className="input"
+                style={{ width: 130 }}
+                type="number"
+                min="1"
+                max="50"
+                value={newTableCount}
+                onChange={(e) => setNewTableCount(e.target.value)}
+              />
+            </label>
+            <button type="submit" className="btn btn-primary">
+              + Create {Math.max(1, Math.round(Number(newTableCount || 1))) > 1 ? `${Math.round(Number(newTableCount || 1))} Tables` : 'Table'}
+            </button>
+            <div style={{ width: '100%', fontSize: 12, color: 'var(--amz-muted)' }}>
+              Tip: If <strong>TB-1</strong> already exists and you enter <strong>TB-1</strong> with Count <strong>3</strong>, it automatically creates <strong>TB-2, TB-3, TB-4</strong> in one click.
+            </div>
           </form>
 
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
