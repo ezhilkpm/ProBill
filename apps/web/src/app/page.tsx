@@ -13,7 +13,7 @@ import { PrintableReceipt } from '@/components/PrintableReceipt';
 import { usePosStore } from '@/lib/store';
 
 export default function PosTerminalPage() {
-  const { api } = usePosStore();
+  const { api, apiBase } = usePosStore();
   const [tables, setTables] = useState<DiningTable[]>([]);
   const [takeawayOrders, setTakeawayOrders] = useState<RestaurantOrder[]>([]);
   const [categories, setCategories] = useState<MenuCategory[]>([]);
@@ -23,10 +23,11 @@ export default function PosTerminalPage() {
   const [activeOrder, setActiveOrder] = useState<RestaurantOrder | null>(null);
   const [kitchenNote, setKitchenNote] = useState('');
   const [transferTarget, setTransferTarget] = useState('');
+  const [loadingTables, setLoadingTables] = useState(true);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const loadTables = useCallback(async () => {
+  const loadTables = useCallback(async (attempt = 0) => {
     try {
       const [tRes, oRes] = await Promise.all([api.getTables(), api.getOrders()]);
       setTables(tRes.tables);
@@ -36,10 +37,20 @@ export default function PosTerminalPage() {
         )
       );
       setErrorMsg(null);
+      setLoadingTables(false);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to load tables from API');
+      if (attempt < 3) {
+        setTimeout(() => {
+          void loadTables(attempt + 1);
+        }, 3000);
+        return;
+      }
+      setErrorMsg(
+        `${err instanceof Error ? err.message : 'Unable to load tables'} (API: ${apiBase})`
+      );
+      setLoadingTables(false);
     }
-  }, [api]);
+  }, [api, apiBase]);
 
   const loadMenu = useCallback(async () => {
     const mRes = await api.getMenu({
@@ -161,6 +172,21 @@ export default function PosTerminalPage() {
             + New Takeaway Order
           </button>
         </div>
+
+        {loadingTables && tables.length === 0 && !errorMsg && (
+          <div style={{ padding: 14, borderRadius: 8, background: '#f0f9ff', border: '1px solid #bae6fd', color: '#0369a1', fontSize: 13, fontWeight: 600 }}>
+            Loading tables from {apiBase}... (If using Render Free tier, first wake-up takes ~20s)
+          </div>
+        )}
+
+        {errorMsg && (
+          <div style={{ padding: 14, borderRadius: 8, background: '#fce8e6', border: '1px solid #f5c2c7', color: '#b12704', fontSize: 13, fontWeight: 600, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span>⚠️ {errorMsg}</span>
+            <button onClick={() => { setLoadingTables(true); void loadTables(0); }} className="btn btn-secondary" style={{ fontSize: 12 }}>
+              🔄 Retry
+            </button>
+          </div>
+        )}
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))', gap: 14 }}>
           {tables.map((t) => {

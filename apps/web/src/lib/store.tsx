@@ -5,6 +5,7 @@ import { RestaurantApiClient, type StaffUser } from '@amazon-model/shared';
 
 interface PosStoreValue {
   api: RestaurantApiClient;
+  apiBase: string;
   user: StaffUser | null;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
@@ -12,8 +13,8 @@ interface PosStoreValue {
 
 const PosStoreContext = createContext<PosStoreValue | null>(null);
 function resolveWebApiBase(): string {
-  if (process.env.NEXT_PUBLIC_API_URL) {
-    return process.env.NEXT_PUBLIC_API_URL;
+  if (process.env.NEXT_PUBLIC_API_URL && process.env.NEXT_PUBLIC_API_URL.trim()) {
+    return process.env.NEXT_PUBLIC_API_URL.trim();
   }
   if (typeof window !== 'undefined') {
     const { protocol, hostname } = window.location;
@@ -25,18 +26,17 @@ function resolveWebApiBase(): string {
   return 'http://localhost:4001';
 }
 
-const API_BASE = resolveWebApiBase();
-
 export function PosStoreProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<StaffUser | null>(null);
+  const apiBase = useMemo(() => resolveWebApiBase(), []);
 
   const api = useMemo(
     () =>
       new RestaurantApiClient({
-        baseUrl: API_BASE,
+        baseUrl: apiBase,
         getToken: () => (typeof window !== 'undefined' ? localStorage.getItem('pos_token') : null),
       }),
-    []
+    [apiBase]
   );
 
   useEffect(() => {
@@ -63,7 +63,7 @@ export function PosStoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <PosStoreContext.Provider value={{ api, user, login, logout }}>
+    <PosStoreContext.Provider value={{ api, apiBase, user, login, logout }}>
       {children}
     </PosStoreContext.Provider>
   );
