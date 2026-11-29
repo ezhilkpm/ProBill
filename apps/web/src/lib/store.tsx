@@ -13,16 +13,19 @@ interface PosStoreValue {
 
 const PosStoreContext = createContext<PosStoreValue | null>(null);
 function resolveWebApiBase(): string {
-  const envUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
-  if (envUrl && /^https?:\/\//i.test(envUrl)) {
-    return envUrl.replace(/\/+$/, '');
-  }
+  const envUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, '');
   if (typeof window !== 'undefined') {
-    const { protocol, hostname } = window.location;
+    const { protocol, hostname, origin } = window.location;
+    if (envUrl && /^https?:\/\//i.test(envUrl) && envUrl !== origin) {
+      return envUrl;
+    }
     if (hostname.endsWith('.onrender.com')) {
-      return `${protocol}//${hostname.replace('-web.', '-api.')}`;
+      return `${protocol}//${hostname.replace('-web', '-api')}`;
     }
     return `${protocol}//${hostname}:4001`;
+  }
+  if (envUrl && /^https?:\/\//i.test(envUrl)) {
+    return envUrl;
   }
   return 'http://localhost:4001';
 }
