@@ -9,6 +9,7 @@ export default function TabsLayout() {
   const [railOpen, setRailOpen] = useState(false);
   const count = activeOrder?.items.reduce((s, i) => s + i.quantity, 0) ?? 0;
   const canSeeStock = user?.role === 'MANAGER' || user?.role === 'CHEF';
+  const isManager = user?.role === 'MANAGER';
 
   return (
     <View style={{ flex: 1 }}>
@@ -72,6 +73,17 @@ export default function TabsLayout() {
             ),
           }}
         />
+        <Tabs.Screen
+          name="admin"
+          options={{
+            href: isManager ? undefined : null,
+            title: 'Admin Control',
+            tabBarLabel: 'Admin',
+            tabBarIcon: ({ focused }) => (
+              <Text style={{ fontSize: 18, opacity: focused ? 1 : 0.65 }}>⚙️</Text>
+            ),
+          }}
+        />
       </Tabs>
 
       {railOpen && (
@@ -90,6 +102,11 @@ export default function TabsLayout() {
             {canSeeStock && (
               <Pressable style={railStyles.railBtn} onPress={() => { setRailOpen(false); router.push('/(tabs)/stock'); }}>
                 <Text style={railStyles.railText}>📦 Stock &amp; Plan</Text>
+              </Pressable>
+            )}
+            {isManager && (
+              <Pressable style={railStyles.railBtn} onPress={() => { setRailOpen(false); router.push('/(tabs)/admin'); }}>
+                <Text style={railStyles.railText}>⚙️ Admin Control</Text>
               </Pressable>
             )}
             <Pressable style={[railStyles.railBtn, { marginTop: 'auto', backgroundColor: '#b12704' }]} onPress={() => { setRailOpen(false); lockApp(); }}>

@@ -281,9 +281,32 @@ export default function BillScreen() {
 
   if (!activeOrder) {
     return (
-      <View style={styles.empty}>
-        <Text style={styles.emptyTitle}>No Active Table Bill</Text>
-        <Text style={styles.emptySub}>Select a table or Takeaway token from the Tables tab.</Text>
+      <View style={styles.container}>
+        {workingOrders.length > 0 && (
+          <View style={styles.workingBar}>
+            <Text style={styles.workingLabel}>Active Bills ({workingOrders.length}):</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+              {workingOrders.map((ord) => {
+                const label = ord.tableNumber || ord.tokenNumber || 'Takeaway';
+                return (
+                  <Pressable
+                    key={ord.id}
+                    style={styles.workingPill}
+                    onPress={() => setActiveOrder(ord)}
+                  >
+                    <Text style={styles.workingPillText}>
+                      {ord.tableNumber ? '🍽️' : '🥡'} {label} ({ord.status})
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
+        <View style={styles.empty}>
+          <Text style={styles.emptyTitle}>No Active Table Bill</Text>
+          <Text style={styles.emptySub}>Select a table or Takeaway token from the Tables tab or above.</Text>
+        </View>
       </View>
     );
   }
