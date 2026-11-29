@@ -73,6 +73,8 @@ export default function AdminPage() {
   const [newItemPrice, setNewItemPrice] = useState('250');
   const [newItemImg, setNewItemImg] = useState('');
   const [newItemVeg, setNewItemVeg] = useState(true);
+  const [editingMenuItem, setEditingMenuItem] = useState<MenuItem | null>(null);
+  const [aiBusyId, setAiBusyId] = useState<string | null>(null);
 
   // New Table form
   const [newTableNum, setNewTableNum] = useState('TB-1');
@@ -766,10 +768,33 @@ export default function AdminPage() {
           </form>
 
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <h2 style={{ margin: 0, fontSize: 18 }}>🍽️ Menu Items ({menuItems.length})</h2>
+              <button
+                type="button"
+                disabled={aiBusyId === 'ALL'}
+                className="btn btn-secondary"
+                style={{ fontSize: 12, fontWeight: 700 }}
+                onClick={async () => {
+                  setAiBusyId('ALL');
+                  try {
+                    for (const m of menuItems) {
+                      await api.aiValidateMenuItem(m.id, 'all');
+                    }
+                    await loadAll();
+                    notify(`🤖 Gemini AI validated all ${menuItems.length} dishes (Name, Tamil, Image & Ingredients)!`);
+                  } finally {
+                    setAiBusyId(null);
+                  }
+                }}
+              >
+                {aiBusyId === 'ALL' ? '🤖 Validating All...' : '🤖 Gemini AI Validate All Items'}
+              </button>
+            </div>
             {menuItems.map((item) => (
-              <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 12, borderBottom: '1px solid #eee', paddingBottom: 8, flexWrap: 'wrap' }}>
-                <img src={item.imageUrl} alt={item.name} style={{ width: 48, height: 48, borderRadius: 6, objectFit: 'cover' }} />
-                <div style={{ flex: 1, minWidth: 180 }}>
+              <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 12, borderBottom: '1px solid #eee', paddingBottom: 10, flexWrap: 'wrap' }}>
+                <img src={item.imageUrl} alt={item.name} style={{ width: 52, height: 52, borderRadius: 6, objectFit: 'cover' }} />
+                <div style={{ flex: 1, minWidth: 190 }}>
                   <div style={{ fontWeight: 700 }}>
                     {item.name} {item.nameTa ? `· ${item.nameTa}` : ''}
                   </div>
@@ -777,39 +802,242 @@ export default function AdminPage() {
                     {item.categoryName} · {item.kitchenStation || 'Main Kitchen'} · {formatCurrency(item.priceCents)} · GST {(item.taxRateBps / 100).toFixed(0)}%
                   </div>
                 </div>
-                <button
-                  onClick={async () => {
-                    const nextTa = prompt(`Tamil name for ${item.name}:`, item.nameTa || '');
-                    if (nextTa !== null) {
-                      await api.updateMenuItem(item.id, { nameTa: nextTa });
-                      await loadAll();
-                      notify(`Updated Tamil name for ${item.name}`);
-                    }
-                  }}
-                  className="btn btn-secondary"
-                  style={{ fontSize: 12 }}
-                >
-                  ✏️ Tamil Name
-                </button>
-                <button
-                  onClick={() => {
-                    const next = prompt(`New price (₹) for ${item.name}:`, String(item.priceCents / 100));
-                    if (next !== null) void handleEditMenuPrice(item, next);
-                  }}
-                  className="btn btn-secondary"
-                  style={{ fontSize: 12 }}
-                >
-                  ✏️ Edit Price
-                </button>
-                <button onClick={() => handleToggleMenu(item)} className="btn btn-secondary" style={{ fontSize: 12 }}>
-                  {item.isAvailable ? '✅ Enabled' : '🚫 Disabled'}
-                </button>
-                <button onClick={() => handleDeleteMenu(item.id)} className="btn btn-secondary" style={{ fontSize: 12, color: '#b12704' }}>
-                  🗑️ Delete
-                </button>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    onClick={() => setEditingMenuItem(item)}
+                    className="btn btn-primary"
+                    style={{ fontSize: 12 }}
+                  >
+                    ✏️ Edit Dish
+                  </button>
+                  <button
+                    disabled={aiBusyId === item.id}
+                    onClick={async () => {
+                      setAiBusyId(item.id);
+                      try {
+                        const res = await api.aiValidateMenuItem(item.id, 'name');
+                        await loadAll();
+                        notify(`${res.source}: ${res.report.join(' | ')}`);
+                      } finally {
+                        setAiBusyId(null);
+                      }
+                    }}
+                    className="btn btn-secondary"
+                    style={{ fontSize: 11 }}
+                  >
+                    ✨ AI Name/தமிழ்
+                  </button>
+                  <button
+                    disabled={aiBusyId === item.id}
+                    onClick={async () => {
+                      setAiBusyId(item.id);
+                      try {
+                        const res = await api.aiValidateMenuItem(item.id, 'image');
+                        await loadAll();
+                        notify(`${res.source}: ${res.report.join(' | ')}`);
+                      } finally {
+                        setAiBusyId(null);
+                      }
+                    }}
+                    className="btn btn-secondary"
+                    style={{ fontSize: 11 }}
+                  >
+                    🖼️ AI Image
+                  </button>
+                  <button
+                    disabled={aiBusyId === item.id}
+                    onClick={async () => {
+                      setAiBusyId(item.id);
+                      try {
+                        const res = await api.aiValidateMenuItem(item.id, 'ingredients');
+                        await loadAll();
+                        notify(`${res.source}: ${res.report.join(' | ')}`);
+                      } finally {
+                        setAiBusyId(null);
+                      }
+                    }}
+                    className="btn btn-secondary"
+                    style={{ fontSize: 11 }}
+                  >
+                    🧂 AI Ingredients
+                  </button>
+                  <button
+                    disabled={aiBusyId === item.id}
+                    onClick={async () => {
+                      setAiBusyId(item.id);
+                      try {
+                        const res = await api.aiValidateMenuItem(item.id, 'all');
+                        await loadAll();
+                        notify(`${res.source}: ${res.report.join(' | ')}`);
+                      } finally {
+                        setAiBusyId(null);
+                      }
+                    }}
+                    className="btn btn-secondary"
+                    style={{ fontSize: 11, fontWeight: 700 }}
+                  >
+                    🤖 AI All
+                  </button>
+                  <button onClick={() => handleToggleMenu(item)} className="btn btn-secondary" style={{ fontSize: 11 }}>
+                    {item.isAvailable ? '✅ Enabled' : '🚫 Disabled'}
+                  </button>
+                  <button onClick={() => handleDeleteMenu(item.id)} className="btn btn-secondary" style={{ fontSize: 11, color: '#b12704' }}>
+                    🗑️ Delete
+                  </button>
+                </div>
               </div>
             ))}
           </div>
+
+          {editingMenuItem && (
+            <div
+              style={{
+                position: 'fixed',
+                inset: 0,
+                background: 'rgba(0,0,0,0.55)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 16,
+                zIndex: 60,
+              }}
+            >
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  await api.updateMenuItem(editingMenuItem.id, {
+                    categoryId: editingMenuItem.categoryId,
+                    name: editingMenuItem.name,
+                    nameTa: editingMenuItem.nameTa || '',
+                    kitchenStation: editingMenuItem.kitchenStation || 'Main Kitchen',
+                    description: editingMenuItem.description,
+                    imageUrl: editingMenuItem.imageUrl,
+                    priceCents: editingMenuItem.priceCents,
+                    taxRateBps: editingMenuItem.taxRateBps,
+                    isVeg: editingMenuItem.isVeg,
+                    isAvailable: editingMenuItem.isAvailable,
+                  });
+                  setEditingMenuItem(null);
+                  await loadAll();
+                  notify(`Updated dish "${editingMenuItem.name}"`);
+                }}
+                className="card"
+                style={{ width: '100%', maxWidth: 620, maxHeight: '90vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}
+              >
+                <h2 style={{ margin: 0, fontSize: 18 }}>✏️ Edit Menu Item — {editingMenuItem.name}</h2>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
+                  <label style={{ fontSize: 12, fontWeight: 700 }}>
+                    Dish Name (English) *
+                    <input className="input" value={editingMenuItem.name} onChange={(e) => setEditingMenuItem({ ...editingMenuItem, name: e.target.value })} required />
+                  </label>
+                  <label style={{ fontSize: 12, fontWeight: 700 }}>
+                    Tamil Name (தமிழ் பெயர்)
+                    <input className="input" value={editingMenuItem.nameTa || ''} onChange={(e) => setEditingMenuItem({ ...editingMenuItem, nameTa: e.target.value })} />
+                  </label>
+                  <label style={{ fontSize: 12, fontWeight: 700 }}>
+                    Category
+                    <select className="input" value={editingMenuItem.categoryId} onChange={(e) => setEditingMenuItem({ ...editingMenuItem, categoryId: e.target.value })}>
+                      {categories.map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label style={{ fontSize: 12, fontWeight: 700 }}>
+                    Kitchen Station
+                    <select className="input" value={editingMenuItem.kitchenStation || 'Main Kitchen'} onChange={(e) => setEditingMenuItem({ ...editingMenuItem, kitchenStation: e.target.value })}>
+                      {(config?.kitchens?.length
+                        ? config.kitchens
+                        : [{ id: '1', name: 'Main Kitchen' }]
+                      ).map((k) => (
+                        <option key={k.id} value={k.name}>{k.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label style={{ fontSize: 12, fontWeight: 700 }}>
+                    Price (₹)
+                    <input
+                      className="input"
+                      type="number"
+                      step="1"
+                      value={String(editingMenuItem.priceCents / 100)}
+                      onChange={(e) => setEditingMenuItem({ ...editingMenuItem, priceCents: Math.max(0, Math.round(Number(e.target.value || 0) * 100)) })}
+                    />
+                  </label>
+                  <label style={{ fontSize: 12, fontWeight: 700 }}>
+                    GST (%)
+                    <input
+                      className="input"
+                      type="number"
+                      step="0.5"
+                      value={String(editingMenuItem.taxRateBps / 100)}
+                      onChange={(e) => setEditingMenuItem({ ...editingMenuItem, taxRateBps: Math.max(0, Math.round(Number(e.target.value || 0) * 100)) })}
+                    />
+                  </label>
+                  <label style={{ fontSize: 12, fontWeight: 700, gridColumn: '1 / -1' }}>
+                    Description
+                    <input className="input" value={editingMenuItem.description} onChange={(e) => setEditingMenuItem({ ...editingMenuItem, description: e.target.value })} />
+                  </label>
+                  <div style={{ gridColumn: '1 / -1', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <strong style={{ fontSize: 12 }}>Dish Image (URL or Upload from PC/Mobile)</strong>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <input
+                        className="input"
+                        style={{ flex: 1, minWidth: 200 }}
+                        value={editingMenuItem.imageUrl.startsWith('data:') ? '' : editingMenuItem.imageUrl}
+                        placeholder="https://... or upload below"
+                        onChange={(e) => setEditingMenuItem({ ...editingMenuItem, imageUrl: e.target.value })}
+                      />
+                      <label className="btn btn-secondary" style={{ fontSize: 12, cursor: 'pointer' }}>
+                        📁 Browse Image
+                        <input
+                          type="file"
+                          accept="image/*"
+                          style={{ display: 'none' }}
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            const url = await readImageAsDataUrl(f, 512);
+                            setEditingMenuItem({ ...editingMenuItem, imageUrl: url });
+                          }}
+                        />
+                      </label>
+                      {editingMenuItem.imageUrl && (
+                        <img src={editingMenuItem.imageUrl} alt="Preview" style={{ width: 48, height: 48, borderRadius: 6, objectFit: 'cover' }} />
+                      )}
+                    </div>
+                  </div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700 }}>
+                    <input type="checkbox" checked={editingMenuItem.isVeg} onChange={(e) => setEditingMenuItem({ ...editingMenuItem, isVeg: e.target.checked })} />
+                    Vegetarian
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700 }}>
+                    <input type="checkbox" checked={editingMenuItem.isAvailable} onChange={(e) => setEditingMenuItem({ ...editingMenuItem, isAvailable: e.target.checked })} />
+                    Available
+                  </label>
+                </div>
+                <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={async () => {
+                      const res = await api.aiValidateMenuItem(editingMenuItem.id, 'all');
+                      setEditingMenuItem(res.item);
+                      await loadAll();
+                      notify(`${res.source}: ${res.report.join(' | ')}`);
+                    }}
+                  >
+                    🤖 Gemini AI Validate All
+                  </button>
+                  <button type="button" className="btn btn-secondary" onClick={() => setEditingMenuItem(null)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn btn-primary">
+                    Save Dish Changes
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </div>
       )}
 

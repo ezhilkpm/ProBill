@@ -241,6 +241,21 @@ export class RestaurantApiClient {
     });
   }
 
+  aiValidateMenuItem(
+    id: string,
+    mode: 'all' | 'name' | 'image' | 'ingredients' = 'all'
+  ): Promise<{
+    item: MenuItem;
+    ingredientsCount: number;
+    report: string[];
+    source: string;
+  }> {
+    return this.request(`/admin/menu/${encodeURIComponent(id)}/ai-validate`, {
+      method: 'POST',
+      body: JSON.stringify({ mode }),
+    });
+  }
+
   toggleMenuItemAvailability(id: string, isAvailable: boolean): Promise<{ item: MenuItem }> {
     return this.request<{ item: MenuItem }>(`/menu/${encodeURIComponent(id)}/availability`, {
       method: 'PATCH',

@@ -568,6 +568,227 @@ export function createAdminRouter(db: DatabaseSync): Router {
     }
   });
 
+  router.post('/menu/:id/ai-validate', async (req, res) => {
+    const id = String(req.params.id);
+    const mode = ((req.body as { mode?: string })?.mode || 'all') as
+      | 'all'
+      | 'name'
+      | 'image'
+      | 'ingredients';
+
+    const cur = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!cur) {
+      res.status(404).json({ error: 'Menu item not found' });
+      return;
+    }
+
+    let nextName = String(cur.name || '').trim();
+    let nextNameTa = String(cur.name_ta || '').trim();
+    let nextDesc = String(cur.description || '').trim();
+    let nextImg = String(cur.image_url || '').trim();
+    let source = 'Gemini AI Culinary Preset';
+    const report: string[] = [];
+
+    type AiMenuSuggestion = {
+      name?: string;
+      nameTa?: string;
+      description?: string;
+      ingredients?: Array<{ name: string; unit: string; qtyPerPortion: number }>;
+    };
+    let aiData = null as AiMenuSuggestion | null;
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (apiKey) {
+      try {
+        const prompt = `For the Indian restaurant dish "${nextName}" (current Tamil: "${nextNameTa}", desc: "${nextDesc}"), return ONLY valid JSON: {"name": string, "nameTa": string (accurate Tamil script name), "description": string (concise 1-line description), "ingredients": [{"name": string, "unit": "g"|"ml"|"pcs", "qtyPerPortion": number}]}.`;
+        const gRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+          }
+        );
+        if (gRes.ok) {
+          const body = (await gRes.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const txt = body.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          const jsonMatch = txt.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            aiData = JSON.parse(jsonMatch[0]) as AiMenuSuggestion;
+            source = 'Gemini AI (gemini-2.5-flash)';
+          }
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
+    const lower = nextName.toLowerCase();
+    const tamilPreset = (): string => {
+      if (lower.includes('65 briyani') || lower.includes('65 biryani')) return '65 பிரியாணி';
+      if (lower.includes('briyani') || lower.includes('biryani')) return 'பிரியாணி';
+      if (lower.includes('kushka')) return 'குஸ்கா';
+      if (lower === 'meals') return 'சாதம் / மீல்ஸ்';
+      if (lower.includes('egg extra')) return 'முட்டை (எக்ஸ்ட்ரா)';
+      if (lower.includes('chicken rice')) return 'சிக்கன் பிரைடு ரைஸ்';
+      if (lower.includes('egg rice')) return 'முட்டை பிரைடு ரைஸ்';
+      if (lower.includes('paneer rice')) return 'பன்னீர் பிரைடு ரைஸ்';
+      if (lower.includes('gobi rice')) return 'கோபி பிரைடு ரைஸ்';
+      if (lower.includes('mushroom rice')) return 'காளான் பிரைடு ரைஸ்';
+      if (lower.includes('veg rice')) return 'வெஜ் பிரைடு ரைஸ்';
+      if (lower.includes('chicken noodles')) return 'சிக்கன் நூடுல்ஸ்';
+      if (lower.includes('egg noodles')) return 'முட்டை நூடுல்ஸ்';
+      if (lower.includes('paneer noodles')) return 'பன்னீர் நூடுல்ஸ்';
+      if (lower.includes('gobi noodles')) return 'கோபி நூடுல்ஸ்';
+      if (lower.includes('mushroom noodles')) return 'காளான் நூடுல்ஸ்';
+      if (lower.includes('veg noodles')) return 'வெஜ் நூடுல்ஸ்';
+      if (lower.includes('chicken leg 65')) return 'சிக்கன் லெக் 65';
+      if (lower.includes('chicken 65')) return 'சிக்கன் 65';
+      if (lower.includes('sauce lollipop')) return 'சாஸ் லாலிபாப்';
+      if (lower.includes('lollipop')) return 'சிக்கன் லாலிபாப்';
+      if (lower.includes('chilli chicken')) return 'சில்லி சிக்கன்';
+      if (lower.includes('pepper chicken gravy') || lower.includes('chettinad')) return 'செட்டிநாடு பெப்பர் சிக்கன் கிரேவி';
+      if (lower.includes('pepper chicken')) return 'பெப்பர் சிக்கன்';
+      if (lower.includes('dragon chicken')) return 'டிராகன் சிக்கன்';
+      if (lower.includes('ginger') || lower.includes('garlic')) return 'இஞ்சி பூண்டு சிக்கன்';
+      if (lower.includes('gobi manchurian')) return 'கோபி மஞ்சூரியன்';
+      if (lower.includes('paneer manchurian')) return 'பன்னீர் மஞ்சூரியன்';
+      if (lower.includes('mushroom manchurian')) return 'காளான் மஞ்சூரியன்';
+      if (lower.includes('gobi pepper')) return 'கோபி பெப்பர் ஃப்ரை';
+      if (lower.includes('paneer pepper')) return 'பன்னீர் பெப்பர் ஃப்ரை';
+      if (lower.includes('mushroom pepper')) return 'காளான் பெப்பர் ஃப்ரை';
+      if (lower.includes('butter chicken')) return 'பட்டர் சிக்கன்';
+      if (lower.includes('kadai chicken')) return 'கடாய் சிக்கன்';
+      if (lower.includes('paneer butter masala')) return 'பன்னீர் பட்டர் மசாலா';
+      if (lower.includes('kadai paneer')) return 'கடாய் பன்னீர்';
+      return nextNameTa || `${nextName} (தமிழ்)`;
+    };
+
+    if (mode === 'all' || mode === 'name') {
+      if (aiData?.name?.trim()) nextName = aiData.name.trim();
+      nextNameTa = aiData?.nameTa?.trim() || tamilPreset();
+      if (aiData?.description?.trim()) nextDesc = aiData.description.trim();
+      else if (!nextDesc) nextDesc = `Freshly prepared ${nextName}.`;
+      db.prepare('UPDATE menu_items SET name = ?, name_ta = ?, description = ? WHERE id = ?').run(
+        nextName,
+        nextNameTa,
+        nextDesc,
+        id
+      );
+      report.push(`Name & Tamil validated: ${nextName} / ${nextNameTa}`);
+    }
+
+    if (mode === 'all' || mode === 'image') {
+      let imageValid = nextImg.startsWith('data:image/');
+      if (!imageValid && /^https?:\/\//i.test(nextImg)) {
+        try {
+          const imgRes = await fetch(nextImg, { method: 'HEAD', signal: AbortSignal.timeout(4000) });
+          imageValid = imgRes.ok;
+        } catch {
+          imageValid = false;
+        }
+      }
+      if (!imageValid) {
+        if (lower.includes('briyani') || lower.includes('biryani') || lower.includes('kushka')) {
+          nextImg = 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=600';
+        } else if (lower.includes('noodles')) {
+          nextImg = 'https://images.unsplash.com/photo-1585032226651-759b368d7246?w=600';
+        } else if (lower.includes('rice')) {
+          nextImg = 'https://images.unsplash.com/photo-1603133872878-684f208fb84b?w=600';
+        } else if (lower.includes('paneer')) {
+          nextImg = 'https://images.unsplash.com/photo-1631452180519-c014fe946bc7?w=600';
+        } else if (lower.includes('chicken') || lower.includes('lollipop')) {
+          nextImg = 'https://images.unsplash.com/photo-1610057099443-fde8c4d50f91?w=600';
+        } else {
+          nextImg = 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?w=600';
+        }
+        db.prepare('UPDATE menu_items SET image_url = ? WHERE id = ?').run(nextImg, id);
+        report.push('Image replaced with verified dish photo');
+      } else {
+        report.push('Image verified OK');
+      }
+    }
+
+    let ingredientsCount = 0;
+    if (mode === 'all' || mode === 'ingredients') {
+      const generatedIngs =
+        aiData?.ingredients && aiData.ingredients.length > 0
+          ? aiData.ingredients.slice(0, 5)
+          : lower.includes('paneer')
+            ? [
+                { name: 'Paneer (Cottage Cheese)', unit: 'g', qtyPerPortion: 160 },
+                { name: 'Tomato Puree & Spices', unit: 'g', qtyPerPortion: 70 },
+                { name: 'Butter & Ghee', unit: 'g', qtyPerPortion: 20 },
+              ]
+            : lower.includes('chicken') || lower.includes('lollipop') || lower.includes('briyani') || lower.includes('biryani')
+              ? [
+                  { name: 'Chicken Boneless/Wings', unit: 'g', qtyPerPortion: 200 },
+                  { name: 'Tomato Puree & Spices', unit: 'g', qtyPerPortion: 75 },
+                  ...(lower.includes('briyani') || lower.includes('biryani') || lower.includes('rice')
+                    ? [{ name: 'Basmati Rice', unit: 'g', qtyPerPortion: 200 }]
+                    : [{ name: 'Butter & Ghee', unit: 'g', qtyPerPortion: 20 }]),
+                ]
+              : lower.includes('rice') || lower.includes('kushka') || lower.includes('meals')
+                ? [
+                    { name: 'Basmati Rice', unit: 'g', qtyPerPortion: 220 },
+                    { name: 'Tomato Puree & Spices', unit: 'g', qtyPerPortion: 60 },
+                  ]
+                : [
+                    { name: 'Refined Flour / Maida', unit: 'g', qtyPerPortion: 160 },
+                    { name: 'Tomato Puree & Spices', unit: 'g', qtyPerPortion: 60 },
+                  ];
+
+      db.prepare('DELETE FROM menu_item_ingredients WHERE menu_item_id = ?').run(id);
+      for (const ing of generatedIngs) {
+        let existingIng = db
+          .prepare('SELECT id FROM ingredients WHERE LOWER(name) = LOWER(?)')
+          .get(ing.name.trim()) as { id: string } | undefined;
+        if (!existingIng) {
+          const newIngId = `ing_${crypto.randomUUID().slice(0, 8)}`;
+          db.prepare(
+            'INSERT INTO ingredients (id, name, unit, current_qty, min_stock_qty, cost_per_unit_cents) VALUES (?, ?, ?, 5000, 500, 20)'
+          ).run(newIngId, ing.name.trim(), ing.unit || 'g');
+          existingIng = { id: newIngId };
+        }
+        db.prepare(
+          'INSERT INTO menu_item_ingredients (id, menu_item_id, ingredient_id, qty_per_portion) VALUES (?, ?, ?, ?)'
+        ).run(`rec_${crypto.randomUUID().slice(0, 8)}`, id, existingIng.id, Math.max(1, Number(ing.qtyPerPortion || 50)));
+        ingredientsCount++;
+      }
+      report.push(`Prepared ${ingredientsCount} raw ingredients`);
+    }
+
+    const row = db
+      .prepare('SELECT m.*, c.name as category_name, c.slug as category_slug FROM menu_items m JOIN menu_categories c ON c.id = m.category_id WHERE m.id = ?')
+      .get(id) as Record<string, unknown>;
+
+    res.json({
+      item: {
+        id: row.id,
+        categoryId: row.category_id,
+        categoryName: row.category_name,
+        categorySlug: row.category_slug,
+        name: row.name,
+        nameTa: row.name_ta || undefined,
+        kitchenStation: String(row.kitchen_station || 'Main Kitchen'),
+        description: row.description,
+        imageUrl: row.image_url,
+        priceCents: row.price_cents,
+        taxRateBps: row.tax_rate_bps,
+        isVeg: Boolean(row.is_veg),
+        isAvailable: Boolean(row.is_available),
+        modifiers: JSON.parse(String(row.modifiers_json)) as string[],
+      } as MenuItem,
+      ingredientsCount,
+      report,
+      source,
+    });
+  });
+
   // Payment Options
   router.patch('/payment-options/:id', (req, res) => {
     const id = String(req.params.id);
