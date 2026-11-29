@@ -240,14 +240,10 @@ export default function BillerPage() {
     : orders;
 
   const billedQueue = filteredOrders.filter(
-    (o) => o.status === 'BILLED' || (o.orderType === 'TAKEAWAY' && Boolean(o.kotSentAt) && !o.paidAt && o.status !== 'CANCELLED')
+    (o) => !o.paidAt && o.status === 'BILLED'
   );
   const otherOpen = filteredOrders.filter(
-    (o) =>
-      o.status !== 'BILLED' &&
-      o.status !== 'PAID' &&
-      o.status !== 'CANCELLED' &&
-      !(o.orderType === 'TAKEAWAY' && Boolean(o.kotSentAt) && !o.paidAt)
+    (o) => o.status !== 'BILLED' && o.status !== 'PAID' && o.status !== 'CANCELLED'
   );
   const recentPaid = filteredOrders.filter((o) => o.status === 'PAID');
   const upiAlertOrders = orders.filter(

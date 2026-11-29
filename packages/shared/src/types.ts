@@ -183,6 +183,7 @@ export interface BillSettings {
   setupCompleted: boolean;
   enableStaffAlertTone: boolean;
   enableStaffVibration: boolean;
+  serviceMode: 'WAITER_COLLECT' | 'SERVER_ASSISTANCE';
 }
 
 export interface KitchenStation {

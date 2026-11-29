@@ -1,6 +1,6 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { DiningTable, RestaurantOrder } from '@amazon-model/shared';
 import { formatCurrency } from '@amazon-model/shared';
 import { useMobileStore } from '../../src/store';
@@ -135,6 +135,31 @@ export default function TablesScreen() {
               >
                 {billed ? 'AT BILLER' : item.status}
               </Text>
+              {(occupied || billed) && (
+                <Pressable
+                  style={{
+                    marginTop: 8,
+                    backgroundColor: '#f0f2f2',
+                    borderRadius: 6,
+                    paddingVertical: 5,
+                    paddingHorizontal: 8,
+                    alignItems: 'center',
+                  }}
+                  onPress={async (e) => {
+                    e.stopPropagation();
+                    try {
+                      await api.releaseTable(item.id);
+                      loadTables();
+                    } catch (err) {
+                      Alert.alert('Table Error', err instanceof Error ? err.message : 'Unable to release table');
+                    }
+                  }}
+                >
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#0f1111' }}>
+                    🔄 Set Available
+                  </Text>
+                </Pressable>
+              )}
             </Pressable>
           );
         }}

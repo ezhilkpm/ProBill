@@ -123,6 +123,12 @@ export class RestaurantApiClient {
     );
   }
 
+  releaseTable(tableId: string): Promise<{ table: DiningTable }> {
+    return this.request<{ table: DiningTable }>(`/tables/${tableId}/release`, {
+      method: 'POST',
+    });
+  }
+
   createTable(input: {
     tableNumber: string;
     zone: string;

@@ -8,6 +8,7 @@ import { usePosStore } from '@/lib/store';
 export default function DeliveryCounterPage() {
   const { api } = usePosStore();
   const [orders, setOrders] = useState<RestaurantOrder[]>([]);
+  const [serviceMode, setServiceMode] = useState<'WAITER_COLLECT' | 'SERVER_ASSISTANCE'>('WAITER_COLLECT');
   const [deliveryAlert, setDeliveryAlert] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const seenReadyIdsRef = useRef<Set<string>>(new Set());
@@ -16,14 +17,18 @@ export default function DeliveryCounterPage() {
 
   const loadOrders = useCallback(async () => {
     const [res, cfg] = await Promise.all([api.getOrders(), api.getConfig().catch(() => null)]);
+    const mode = cfg?.billSettings.serviceMode || 'WAITER_COLLECT';
+    setServiceMode(mode);
     if (cfg) {
       toneEnabledRef.current = cfg.billSettings.enableStaffAlertTone ?? true;
     }
-    const list = res.orders.filter((o) => o.orderType === 'TAKEAWAY' && o.status !== 'CANCELLED');
+    const list = res.orders.filter(
+      (o) => o.status !== 'CANCELLED' && (mode === 'SERVER_ASSISTANCE' || o.orderType === 'TAKEAWAY')
+    );
     const readyList = list.filter(
       (o) =>
         !o.deliveredAt &&
-        Boolean(o.paidAt) &&
+        (o.orderType === 'DINE_IN' || Boolean(o.paidAt)) &&
         o.items.length > 0 &&
         o.items.every((i) => i.kotStatus === 'READY' || i.kotStatus === 'SERVED')
     );
@@ -33,7 +38,7 @@ export default function DeliveryCounterPage() {
     for (const o of readyList) {
       nextIds.add(o.id);
       if (initializedRef.current && !seenReadyIdsRef.current.has(o.id)) {
-        newlyReady.push(o.tokenNumber || o.billNumber);
+        newlyReady.push(o.tableNumber ? `Table ${o.tableNumber}` : o.tokenNumber || o.billNumber);
       }
     }
     seenReadyIdsRef.current = nextIds;
@@ -41,7 +46,7 @@ export default function DeliveryCounterPage() {
 
     if (newlyReady.length > 0) {
       if (toneEnabledRef.current) playPortalTone('delivery');
-      setDeliveryAlert(`🔔 TOKEN READY FOR PICKUP: ${newlyReady.join(', ')}`);
+      setDeliveryAlert(`🔔 READY TO SERVE / PICKUP: ${newlyReady.join(', ')}`);
     }
 
     setOrders(list);
@@ -77,10 +82,10 @@ export default function DeliveryCounterPage() {
     o.items.length > 0 && o.items.every((i) => i.kotStatus === 'READY' || i.kotStatus === 'SERVED');
 
   const readyForPickup = orders.filter(
-    (o) => !o.deliveredAt && Boolean(o.paidAt) && isReadyForPickup(o)
+    (o) => !o.deliveredAt && (o.orderType === 'DINE_IN' || Boolean(o.paidAt)) && isReadyForPickup(o)
   );
   const inProgress = orders.filter(
-    (o) => !o.deliveredAt && (!o.paidAt || !isReadyForPickup(o))
+    (o) => !o.deliveredAt && ((o.orderType === 'TAKEAWAY' && !o.paidAt) || !isReadyForPickup(o))
   );
   const completedPickups = orders.filter((o) => Boolean(o.deliveredAt));
 
@@ -88,10 +93,20 @@ export default function DeliveryCounterPage() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
         <div>
-          <h1 style={{ margin: 0 }}>🛍️ Takeaway Delivery Counter</h1>
+          <h1 style={{ margin: 0 }}>
+            {serviceMode === 'SERVER_ASSISTANCE'
+              ? '🛎️ Server Assistance & Delivery Queue'
+              : '🛍️ Takeaway Delivery Counter'}
+          </h1>
           <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
-            Collect and hand over takeaway orders once <strong>Paid at Biller</strong> and{' '}
-            <strong>Served by Kitchen</strong>.
+            {serviceMode === 'SERVER_ASSISTANCE'
+              ? 'All Kitchen-ready Dine-In & paid Takeaway orders move here for Server Assistance to collect and serve.'
+              : (
+                <>
+                  Collect and hand over takeaway orders once <strong>Paid at Biller</strong> and{' '}
+                  <strong>Served by Kitchen</strong>.
+                </>
+              )}
           </div>
         </div>
         <button onClick={() => void loadOrders()} className="btn btn-secondary">
@@ -146,8 +161,12 @@ export default function DeliveryCounterPage() {
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: 24, fontWeight: 800 }}>{o.tokenNumber || 'TAKEAWAY'}</span>
-                  <span style={{ fontWeight: 700, color: '#007600' }}>PAID &amp; READY</span>
+                  <span style={{ fontSize: 24, fontWeight: 800 }}>
+                    {o.orderType === 'DINE_IN' ? `🍽️ ${o.tableNumber || 'Table'}` : o.tokenNumber || 'TAKEAWAY'}
+                  </span>
+                  <span style={{ fontWeight: 700, color: '#007600' }}>
+                    {o.orderType === 'DINE_IN' ? 'KITCHEN READY' : 'PAID & READY'}
+                  </span>
                 </div>
                 <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
                   {o.billNumber} · {formatCurrency(o.totalCents)}
@@ -158,11 +177,17 @@ export default function DeliveryCounterPage() {
                 </div>
                 <div style={{ display: 'flex', gap: 8, marginTop: 'auto' }}>
                   <button
-                    onClick={() => playTokenCallout(o.tokenNumber || o.billNumber)}
+                    onClick={() =>
+                      playTokenCallout(
+                        o.orderType === 'DINE_IN'
+                          ? `Table ${o.tableNumber || ''}`
+                          : o.tokenNumber || o.billNumber
+                      )
+                    }
                     className="btn btn-secondary"
                     style={{ flex: 1 }}
                   >
-                    🔊 Play Token #
+                    🔊 {o.orderType === 'DINE_IN' ? 'Call Server' : 'Play Token #'}
                   </button>
                   <button
                     onClick={() => handleDeliver(o.id)}

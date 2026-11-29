@@ -665,6 +665,22 @@ export default function AdminPage() {
                   <option value="INTEGRATED">Integrated EDC Terminal</option>
                 </select>
               </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Server &amp; Delivery Mode
+                <select
+                  className="input"
+                  value={billForm.serviceMode || 'WAITER_COLLECT'}
+                  onChange={(e) =>
+                    setBillForm({
+                      ...billForm,
+                      serviceMode: e.target.value as 'WAITER_COLLECT' | 'SERVER_ASSISTANCE',
+                    })
+                  }
+                >
+                  <option value="WAITER_COLLECT">Waiter Collect &amp; Serve</option>
+                  <option value="SERVER_ASSISTANCE">Server Assistance Collect &amp; Serve (All Ready → Delivery Queue)</option>
+                </select>
+              </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, gridColumn: '1 / -1' }}>
                 <input type="checkbox" checked={billForm.upiRequireRef} onChange={(e) => setBillForm({ ...billForm, upiRequireRef: e.target.checked })} />
                 Require UPI UTR / Reference No. before Biller confirms
@@ -1217,6 +1233,31 @@ export default function AdminPage() {
 
       {tab === 'kitchens' && config && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {billForm && (
+            <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', background: '#f7fafa' }}>
+              <div>
+                <div style={{ fontWeight: 800, fontSize: 15 }}>🍽️ Kitchen-to-Table Server Mode</div>
+                <div style={{ fontSize: 12, color: 'var(--amz-muted)', marginTop: 2 }}>
+                  Choose whether Waiters collect food directly or Server Assistance handles all ready orders in the Delivery Queue.
+                </div>
+              </div>
+              <select
+                className="input"
+                style={{ width: 320, fontWeight: 700 }}
+                value={billForm.serviceMode || 'WAITER_COLLECT'}
+                onChange={async (e) => {
+                  const serviceMode = e.target.value as 'WAITER_COLLECT' | 'SERVER_ASSISTANCE';
+                  setBillForm({ ...billForm, serviceMode });
+                  await api.updateBillSettings({ serviceMode });
+                  await loadAll();
+                  notify(`Server mode updated to ${serviceMode === 'SERVER_ASSISTANCE' ? 'Server Assistance Collect & Serve' : 'Waiter Collect & Serve'}`);
+                }}
+              >
+                <option value="WAITER_COLLECT">Waiter Collect &amp; Serve (Default)</option>
+                <option value="SERVER_ASSISTANCE">Server Assistance Collect &amp; Serve (Delivery Queue)</option>
+              </select>
+            </div>
+          )}
           <form
             onSubmit={async (e) => {
               e.preventDefault();

@@ -231,6 +231,27 @@ export function createPosRouter(db: DatabaseSync): Router {
     });
   });
 
+  router.post('/tables/:id/release', (req, res) => {
+    const tableId = String(req.params.id);
+    const existing = db
+      .prepare('SELECT id, table_number as tableNumber, zone, capacity, status, is_active as isActive FROM dining_tables WHERE id = ?')
+      .get(tableId) as (Omit<DiningTable, 'isActive'> & { isActive: number }) | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Table not found' });
+      return;
+    }
+
+    db.prepare(
+      "UPDATE orders SET status = 'CANCELLED', cancel_reason = COALESCE(cancel_reason, 'Table released to available') WHERE table_id = ? AND status NOT IN ('PAID', 'CANCELLED')"
+    ).run(tableId);
+    db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run('AVAILABLE' satisfies TableStatus, tableId);
+
+    const updated = db
+      .prepare('SELECT id, table_number as tableNumber, zone, capacity, status, is_active as isActive FROM dining_tables WHERE id = ?')
+      .get(tableId) as Omit<DiningTable, 'isActive'> & { isActive: number };
+    res.json({ table: { ...updated, isActive: Boolean(updated.isActive), activeOrderId: null } });
+  });
+
   router.get('/menu', (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const category = typeof req.query.category === 'string' ? req.query.category.trim() : '';
@@ -744,14 +765,14 @@ export function createPosRouter(db: DatabaseSync): Router {
 
   router.post('/orders/:id/deliver', (req, res) => {
     const orderId = String(req.params.id);
-    const order = db.prepare('SELECT id, paid_at FROM orders WHERE id = ?').get(orderId) as
-      | { id: string; paid_at: string | null }
+    const order = db.prepare('SELECT id, order_type, paid_at FROM orders WHERE id = ?').get(orderId) as
+      | { id: string; order_type: string; paid_at: string | null }
       | undefined;
     if (!order) {
       res.status(404).json({ error: 'Order not found' });
       return;
     }
-    if (!order.paid_at) {
+    if (order.order_type === 'TAKEAWAY' && !order.paid_at) {
       res.status(400).json({ error: 'Order must be paid before delivery counter handover' });
       return;
     }

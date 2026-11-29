@@ -20,12 +20,16 @@ export default function KitchenAndDeliveryScreen() {
   const [stations, setStations] = useState<string[]>(DEFAULT_STATIONS);
   const [station, setStation] = useState('All');
   const [viewMode, setViewMode] = useState<'kds' | 'delivery'>('kds');
+  const [serviceMode, setServiceMode] = useState<'WAITER_COLLECT' | 'SERVER_ASSISTANCE'>('WAITER_COLLECT');
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const loadOrders = useCallback(() => {
     Promise.all([api.getOrders(), api.getConfig().catch(() => null)])
       .then(([res, cfg]) => {
         setOrders(res.orders);
+        if (cfg?.billSettings?.serviceMode) {
+          setServiceMode(cfg.billSettings.serviceMode);
+        }
         if (cfg?.kitchens && cfg.kitchens.length > 0) {
           setStations(['All', ...cfg.kitchens.filter((k) => k.isActive).map((k) => k.name)]);
         }
@@ -77,9 +81,15 @@ export default function KitchenAndDeliveryScreen() {
       )
   );
 
-  const deliveryOrders = orders.filter(
-    (o) => o.orderType === 'TAKEAWAY' && o.status !== 'CANCELLED' && !o.deliveredAt
-  );
+  const deliveryOrders = orders.filter((o) => {
+    if (o.status === 'CANCELLED' || o.deliveredAt) return false;
+    if (serviceMode === 'SERVER_ASSISTANCE') {
+      const allReady =
+        o.items.length > 0 && o.items.every((i) => i.kotStatus === 'READY' || i.kotStatus === 'SERVED');
+      return o.orderType === 'TAKEAWAY' || (o.orderType === 'DINE_IN' && allReady);
+    }
+    return o.orderType === 'TAKEAWAY';
+  });
 
   return (
     <View style={styles.container}>
@@ -112,7 +122,11 @@ export default function KitchenAndDeliveryScreen() {
             style={[styles.modeBtn, viewMode === 'delivery' && styles.modeBtnActive]}
             onPress={() => setViewMode('delivery')}
           >
-            <Text style={styles.btnText}>🛍️ Delivery ({deliveryOrders.length})</Text>
+            <Text style={styles.btnText}>
+              {serviceMode === 'SERVER_ASSISTANCE'
+                ? `🛎️ Server Queue (${deliveryOrders.length})`
+                : `🛍️ Delivery (${deliveryOrders.length})`}
+            </Text>
           </Pressable>
         </View>
       </View>
@@ -210,14 +224,16 @@ export default function KitchenAndDeliveryScreen() {
             const allReady =
               o.items.length > 0 &&
               o.items.every((i) => i.kotStatus === 'READY' || i.kotStatus === 'SERVED');
-            const readyToCollect = Boolean(o.paidAt) && allReady;
-            const tokenLabel = o.tokenNumber || o.billNumber;
+            const readyToCollect = (o.orderType === 'DINE_IN' || Boolean(o.paidAt)) && allReady;
+            const tokenLabel = o.orderType === 'DINE_IN' ? `Table ${o.tableNumber || ''}` : o.tokenNumber || o.billNumber;
             return (
               <View style={[styles.card, readyToCollect && { borderColor: '#007600', borderWidth: 2 }]}>
                 <View style={styles.row}>
-                  <Text style={styles.bill}>{o.tokenNumber || 'TAKEAWAY'} · {o.billNumber}</Text>
-                  <Text style={{ fontWeight: '700', color: o.paidAt ? '#007600' : '#b12704' }}>
-                    {o.paidAt ? 'PAID' : 'UNPAID'} · {allReady ? 'READY' : o.status}
+                  <Text style={styles.bill}>
+                    {o.orderType === 'DINE_IN' ? `🍽️ ${o.tableNumber || 'Table'}` : o.tokenNumber || 'TAKEAWAY'} · {o.billNumber}
+                  </Text>
+                  <Text style={{ fontWeight: '700', color: o.paidAt || o.orderType === 'DINE_IN' ? '#007600' : '#b12704' }}>
+                    {o.orderType === 'DINE_IN' ? 'DINE-IN' : o.paidAt ? 'PAID' : 'UNPAID'} · {allReady ? 'READY' : o.status}
                   </Text>
                 </View>
                 <Text style={styles.meta}>

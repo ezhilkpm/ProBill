@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { useMobileStore } from './store';
 
@@ -13,6 +13,22 @@ export function LockScreen() {
   const [bioAvailable, setBioAvailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [restaurantName, setRestaurantName] = useState('BistroPOS');
+  const [logoUrl, setLogoUrl] = useState('');
+
+  useEffect(() => {
+    api
+      .getConfig()
+      .then((cfg) => {
+        if (cfg.billSettings?.restaurantName) {
+          setRestaurantName(cfg.billSettings.restaurantName);
+        }
+        if (cfg.billSettings?.appLogoUrl) {
+          setLogoUrl(cfg.billSettings.appLogoUrl);
+        }
+      })
+      .catch(() => {});
+  }, [api]);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -75,9 +91,16 @@ export function LockScreen() {
 
   return (
     <View style={styles.container}>
-      <Text style={styles.brand}>🔐 BistroPOS Staff Lock</Text>
+      {logoUrl ? (
+        <Image
+          source={{ uri: logoUrl }}
+          style={{ width: 64, height: 64, borderRadius: 16, marginBottom: 6 }}
+          resizeMode="cover"
+        />
+      ) : null}
+      <Text style={styles.brand}>🔐 {restaurantName}</Text>
       <Text style={styles.sub}>
-        Unlock with Staff PIN, Pattern, or Biometric (Face / Fingerprint)
+        Staff Lock · Unlock with PIN, Pattern, or Biometric
       </Text>
 
       <View style={styles.modeRow}>

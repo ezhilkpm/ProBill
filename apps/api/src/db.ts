@@ -244,6 +244,7 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
     'ALTER TABLE bill_settings ADD COLUMN setup_completed INTEGER NOT NULL DEFAULT 0;',
     'ALTER TABLE bill_settings ADD COLUMN enable_staff_alert_tone INTEGER NOT NULL DEFAULT 1;',
     'ALTER TABLE bill_settings ADD COLUMN enable_staff_vibration INTEGER NOT NULL DEFAULT 1;',
+    "ALTER TABLE bill_settings ADD COLUMN service_mode TEXT NOT NULL DEFAULT 'WAITER_COLLECT';",
     "ALTER TABLE staff_users ADD COLUMN pin_code TEXT NOT NULL DEFAULT '1234';",
     "ALTER TABLE staff_users ADD COLUMN pattern_code TEXT NOT NULL DEFAULT '1-2-3-6';",
     "ALTER TABLE menu_items ADD COLUMN name_ta TEXT NOT NULL DEFAULT '';",

@@ -206,9 +206,17 @@ export default function PosTerminalPage() {
               t.status === 'BILLED' ? '#1a73e8' : t.status === 'OCCUPIED' ? '#b12704' : '#007600';
 
             return (
-              <button
+              <div
                 key={t.id}
                 onClick={() => openTable(t)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    void openTable(t);
+                  }
+                }}
                 style={{
                   background: bg,
                   border,
@@ -225,10 +233,30 @@ export default function PosTerminalPage() {
                 <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
                   {t.zone} · {t.capacity} Seats
                 </div>
-                <div style={{ marginTop: 8, fontSize: 12, fontWeight: 800, color: statusColor }}>
-                  {t.status === 'BILLED' ? 'AT BILLER' : t.status}
+                <div style={{ marginTop: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: 12, fontWeight: 800, color: statusColor }}>
+                    {t.status === 'BILLED' ? 'AT BILLER' : t.status}
+                  </span>
+                  {t.status !== 'AVAILABLE' && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ padding: '4px 8px', fontSize: 11, fontWeight: 700 }}
+                      onClick={async (e) => {
+                        e.stopPropagation();
+                        try {
+                          await api.releaseTable(t.id);
+                          await loadTables(0);
+                        } catch (err) {
+                          setErrorMsg(err instanceof Error ? err.message : 'Failed to release table');
+                        }
+                      }}
+                    >
+                      🔄 Set Available
+                    </button>
+                  )}
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>

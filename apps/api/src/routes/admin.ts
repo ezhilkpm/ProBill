@@ -95,6 +95,7 @@ export function createAdminRouter(db: DatabaseSync): Router {
       setup_completed: number;
       enable_staff_alert_tone: number;
       enable_staff_vibration: number;
+      service_mode: 'WAITER_COLLECT' | 'SERVER_ASSISTANCE';
     };
 
     res.json({
@@ -139,6 +140,7 @@ export function createAdminRouter(db: DatabaseSync): Router {
         setupCompleted: Boolean(bs.setup_completed),
         enableStaffAlertTone: bs.enable_staff_alert_tone !== 0,
         enableStaffVibration: bs.enable_staff_vibration !== 0,
+        serviceMode: bs.service_mode || 'WAITER_COLLECT',
       } satisfies BillSettings,
       kitchens: (
         db
@@ -192,6 +194,7 @@ export function createAdminRouter(db: DatabaseSync): Router {
       setup_completed: number;
       enable_staff_alert_tone: number;
       enable_staff_vibration: number;
+      service_mode: 'WAITER_COLLECT' | 'SERVER_ASSISTANCE';
     };
 
     const next: BillSettings = {
@@ -220,6 +223,7 @@ export function createAdminRouter(db: DatabaseSync): Router {
       setupCompleted: body.setupCompleted ?? Boolean(current.setup_completed),
       enableStaffAlertTone: body.enableStaffAlertTone ?? (current.enable_staff_alert_tone !== 0),
       enableStaffVibration: body.enableStaffVibration ?? (current.enable_staff_vibration !== 0),
+      serviceMode: body.serviceMode ?? (current.service_mode || 'WAITER_COLLECT'),
     };
 
     db.prepare(
@@ -231,7 +235,7 @@ export function createAdminRouter(db: DatabaseSync): Router {
            upi_vpa = ?, upi_merchant_name = ?, upi_require_ref = ?,
            card_terminal_mode = ?, card_require_ref = ?,
            phone = ?, map_location = ?, web_logo_url = ?, app_logo_url = ?, background_logo_url = ?, setup_completed = ?,
-           enable_staff_alert_tone = ?, enable_staff_vibration = ?
+           enable_staff_alert_tone = ?, enable_staff_vibration = ?, service_mode = ?
        WHERE id = 'default'`
     ).run(
       next.restaurantName,
@@ -258,7 +262,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
       next.backgroundLogoUrl.trim(),
       next.setupCompleted ? 1 : 0,
       next.enableStaffAlertTone ? 1 : 0,
-      next.enableStaffVibration ? 1 : 0
+      next.enableStaffVibration ? 1 : 0,
+      next.serviceMode
     );
 
     res.json({ billSettings: next });
