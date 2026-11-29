@@ -5,7 +5,7 @@ import { formatCurrency, type KotStatus, type RestaurantOrder } from '@amazon-mo
 import { playStatusTone } from '../../src/sound';
 import { useMobileStore } from '../../src/store';
 
-const STATIONS = ['All', 'Main Kitchen', 'Tandoor & Grill', 'Beverage Bar', 'Dessert Counter'];
+const DEFAULT_STATIONS = ['All', 'Main Kitchen', 'Tandoor & Grill', 'Beverage Bar', 'Dessert Counter'];
 
 function formatMinSec(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
@@ -17,14 +17,19 @@ function formatMinSec(ms: number): string {
 export default function KitchenAndDeliveryScreen() {
   const { api, user, loginWaiter, logout } = useMobileStore();
   const [orders, setOrders] = useState<RestaurantOrder[]>([]);
+  const [stations, setStations] = useState<string[]>(DEFAULT_STATIONS);
   const [station, setStation] = useState('All');
   const [viewMode, setViewMode] = useState<'kds' | 'delivery'>('kds');
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const loadOrders = useCallback(() => {
-    api
-      .getOrders()
-      .then((res) => setOrders(res.orders))
+    Promise.all([api.getOrders(), api.getConfig().catch(() => null)])
+      .then(([res, cfg]) => {
+        setOrders(res.orders);
+        if (cfg?.kitchens && cfg.kitchens.length > 0) {
+          setStations(['All', ...cfg.kitchens.filter((k) => k.isActive).map((k) => k.name)]);
+        }
+      })
       .catch(() => {});
   }, [api]);
 
@@ -115,7 +120,7 @@ export default function KitchenAndDeliveryScreen() {
       {viewMode === 'kds' ? (
         <>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.stationBar}>
-            {STATIONS.map((s) => (
+            {stations.map((s) => (
               <Pressable
                 key={s}
                 onPress={() => setStation(s)}

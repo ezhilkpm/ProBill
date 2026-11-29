@@ -7,6 +7,7 @@ import type {
   DailyReport,
   DiningTable,
   DishIngredient,
+  KitchenStation,
   KotStatus,
   MenuCategory,
   MenuItem,
@@ -146,6 +147,38 @@ export class RestaurantApiClient {
 
   deleteTable(id: string): Promise<{ deleted: boolean }> {
     return this.request<{ deleted: boolean }>(`/admin/tables/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  createKitchen(input: {
+    name: string;
+    printerName?: string;
+    prepTargetMinutes?: number;
+  }): Promise<{ kitchen: KitchenStation }> {
+    return this.request<{ kitchen: KitchenStation }>('/admin/kitchens', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  updateKitchen(
+    id: string,
+    input: Partial<{
+      name: string;
+      printerName: string;
+      prepTargetMinutes: number;
+      isActive: boolean;
+    }>
+  ): Promise<{ kitchen: KitchenStation }> {
+    return this.request<{ kitchen: KitchenStation }>(`/admin/kitchens/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  }
+
+  deleteKitchen(id: string): Promise<{ deleted: boolean }> {
+    return this.request<{ deleted: boolean }>(`/admin/kitchens/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
   }

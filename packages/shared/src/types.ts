@@ -185,10 +185,20 @@ export interface BillSettings {
   enableStaffVibration: boolean;
 }
 
+export interface KitchenStation {
+  id: string;
+  name: string;
+  printerName: string;
+  prepTargetMinutes: number;
+  isActive: boolean;
+  sortOrder: number;
+}
+
 export interface AdminConfig {
   paymentOptions: PaymentOption[];
   coupons: Coupon[];
   billSettings: BillSettings;
+  kitchens: KitchenStation[];
 }
 
 export interface Payment {

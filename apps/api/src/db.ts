@@ -202,6 +202,15 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
       details TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS kitchen_stations (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      printer_name TEXT NOT NULL DEFAULT '',
+      prep_target_minutes INTEGER NOT NULL DEFAULT 15,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
   `);
 
   // Safe migrations for existing DBs
@@ -351,6 +360,17 @@ function seedDatabase(db: DatabaseSync): void {
       'GSTIN: 29AABCU9603R1ZM',
       'Thank you for dining with us! Visit again!'
     );
+  }
+
+  const kitchenCount = db.prepare('SELECT COUNT(*) as count FROM kitchen_stations').get() as { count: number };
+  if (kitchenCount.count === 0) {
+    const insertKitchen = db.prepare(
+      'INSERT INTO kitchen_stations (id, name, printer_name, prep_target_minutes, is_active, sort_order) VALUES (?, ?, ?, ?, 1, ?)'
+    );
+    insertKitchen.run('kit_main', 'Main Kitchen', 'KOT-MAIN', 15, 1);
+    insertKitchen.run('kit_tandoor', 'Tandoor & Grill', 'KOT-TANDOOR', 15, 2);
+    insertKitchen.run('kit_bev', 'Beverage Bar', 'KOT-BAR', 8, 3);
+    insertKitchen.run('kit_des', 'Dessert Counter', 'KOT-DESSERT', 10, 4);
   }
 
   // Always ensure default Admin user (admin / Admin@123) exists

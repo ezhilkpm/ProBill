@@ -7,6 +7,7 @@ import {
   type BillSettings,
   type Coupon,
   type DiningTable,
+  type KitchenStation,
   type MenuCategory,
   type MenuItem,
   type PaymentOption,
@@ -21,7 +22,7 @@ import {
 import { PrintableReceipt } from '@/components/PrintableReceipt';
 import { usePosStore } from '@/lib/store';
 
-type AdminTab = 'setup' | 'menu' | 'tables' | 'payments' | 'coupons' | 'bill' | 'staff' | 'activity';
+type AdminTab = 'setup' | 'menu' | 'tables' | 'kitchens' | 'payments' | 'coupons' | 'bill' | 'staff' | 'activity';
 
 export default function AdminPage() {
   const { api, user } = usePosStore();
@@ -49,6 +50,12 @@ export default function AdminPage() {
   const [newTableZone, setNewTableZone] = useState('Main Hall');
   const [newTableCap, setNewTableCap] = useState('4');
   const [newTableCount, setNewTableCount] = useState('1');
+
+  // Kitchens form
+  const [newKitchenName, setNewKitchenName] = useState('');
+  const [newKitchenPrinter, setNewKitchenPrinter] = useState('');
+  const [newKitchenTarget, setNewKitchenTarget] = useState('15');
+  const [editingKitchen, setEditingKitchen] = useState<KitchenStation | null>(null);
 
   // New Coupon form
   const [newCouponCode, setNewCouponCode] = useState('');
@@ -365,6 +372,7 @@ export default function AdminPage() {
         {tabBtn('setup', billForm?.setupCompleted ? '🪄 Setup Wizard ✅' : '🪄 Setup Wizard')}
         {tabBtn('menu', '🍽️ Menu Items')}
         {tabBtn('tables', '🪑 Dining Tables')}
+        {tabBtn('kitchens', '🍳 Kitchens & Settings')}
         {tabBtn('payments', '💳 Payment Modes')}
         {tabBtn('coupons', '🏷️ Coupons & Discounts')}
         {tabBtn('bill', '🖨️ Bill Print Words & Details')}
@@ -637,11 +645,18 @@ export default function AdminPage() {
             <strong style={{ width: '100%' }}>+ Add New Dish</strong>
             <input className="input" style={{ flex: 2, minWidth: 150 }} placeholder="Dish name (English)" value={newItemName} onChange={(e) => setNewItemName(e.target.value)} required />
             <input className="input" style={{ flex: 2, minWidth: 150 }} placeholder="தமிழ் பெயர் (Tamil name)" value={newItemNameTa} onChange={(e) => setNewItemNameTa(e.target.value)} />
-            <select className="input" style={{ width: 150 }} value={newItemStation} onChange={(e) => setNewItemStation(e.target.value)}>
-              <option value="Main Kitchen">Main Kitchen</option>
-              <option value="Tandoor & Grill">Tandoor &amp; Grill</option>
-              <option value="Beverage Bar">Beverage Bar</option>
-              <option value="Dessert Counter">Dessert Counter</option>
+            <select className="input" style={{ width: 160 }} value={newItemStation} onChange={(e) => setNewItemStation(e.target.value)}>
+              {(config?.kitchens?.length
+                ? config.kitchens
+                : [
+                    { id: '1', name: 'Main Kitchen', printerName: '', prepTargetMinutes: 15, isActive: true, sortOrder: 1 },
+                    { id: '2', name: 'Tandoor & Grill', printerName: '', prepTargetMinutes: 15, isActive: true, sortOrder: 2 },
+                    { id: '3', name: 'Beverage Bar', printerName: '', prepTargetMinutes: 8, isActive: true, sortOrder: 3 },
+                    { id: '4', name: 'Dessert Counter', printerName: '', prepTargetMinutes: 10, isActive: true, sortOrder: 4 },
+                  ]
+              ).map((k) => (
+                <option key={k.id} value={k.name}>{k.name}</option>
+              ))}
             </select>
             <select className="input" style={{ width: 150 }} value={newItemCat} onChange={(e) => setNewItemCat(e.target.value)}>
               {categories.map((c) => (
@@ -777,6 +792,227 @@ export default function AdminPage() {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {tab === 'kitchens' && config && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!newKitchenName.trim()) return;
+              await api.createKitchen({
+                name: newKitchenName.trim(),
+                printerName: newKitchenPrinter.trim() || undefined,
+                prepTargetMinutes: Number(newKitchenTarget || 15),
+              });
+              setNewKitchenName('');
+              setNewKitchenPrinter('');
+              setNewKitchenTarget('15');
+              await loadAll();
+              notify('Kitchen station added!');
+            }}
+            className="card"
+            style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}
+          >
+            <strong style={{ width: '100%' }}>+ Add New Kitchen Station</strong>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+              Kitchen Name *
+              <input
+                className="input"
+                style={{ width: 200 }}
+                placeholder="e.g. South Indian Counter"
+                value={newKitchenName}
+                onChange={(e) => setNewKitchenName(e.target.value)}
+                required
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+              KOT Printer / Display Tag
+              <input
+                className="input"
+                style={{ width: 180 }}
+                placeholder="e.g. KOT-SOUTH"
+                value={newKitchenPrinter}
+                onChange={(e) => setNewKitchenPrinter(e.target.value)}
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+              Prep Target (Minutes)
+              <input
+                className="input"
+                style={{ width: 130 }}
+                type="number"
+                min="1"
+                value={newKitchenTarget}
+                onChange={(e) => setNewKitchenTarget(e.target.value)}
+              />
+            </label>
+            <button type="submit" className="btn btn-primary">
+              + Add Kitchen
+            </button>
+          </form>
+
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <h2 style={{ margin: 0, fontSize: 18 }}>🍳 Kitchen Stations ({config.kitchens.length})</h2>
+            {config.kitchens.map((k) => (
+              <div
+                key={k.id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  borderBottom: '1px solid #eee',
+                  paddingBottom: 10,
+                  gap: 10,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 800 }}>
+                    {k.name} {k.isActive ? '' : '🚫 DISABLED'}
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                    🖨️ Printer Tag: <strong>{k.printerName || '—'}</strong> · ⏱️ Prep Target: <strong>{k.prepTargetMinutes} min</strong>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    onClick={() => setEditingKitchen(k)}
+                    className="btn btn-secondary"
+                    style={{ fontSize: 12 }}
+                  >
+                    ✏️ Edit
+                  </button>
+                  <button
+                    onClick={async () => {
+                      await api.updateKitchen(k.id, { isActive: !k.isActive });
+                      await loadAll();
+                    }}
+                    className="btn btn-secondary"
+                    style={{ fontSize: 12 }}
+                  >
+                    {k.isActive ? '✅ Enabled' : '🚫 Disabled'}
+                  </button>
+                  <button
+                    onClick={async () => {
+                      await api.deleteKitchen(k.id);
+                      await loadAll();
+                      notify(`Removed kitchen "${k.name}"`);
+                    }}
+                    className="btn btn-secondary"
+                    style={{ fontSize: 12, color: '#b12704' }}
+                  >
+                    🗑️ Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {billForm && (
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <h2 style={{ margin: 0, fontSize: 18 }}>🔔 Kitchen Alert &amp; Notification Settings</h2>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 13 }}>
+                <input
+                  type="checkbox"
+                  checked={billForm.enableStaffAlertTone}
+                  onChange={async (e) => {
+                    const next = { ...billForm, enableStaffAlertTone: e.target.checked };
+                    setBillForm(next);
+                    await api.updateBillSettings({ enableStaffAlertTone: e.target.checked });
+                    await loadAll();
+                    notify(`Kitchen & Staff alert tone ${e.target.checked ? 'enabled' : 'disabled'}`);
+                  }}
+                />
+                Enable Kitchen &amp; Staff New-Order Alert Tone (Web &amp; Mobile)
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 13 }}>
+                <input
+                  type="checkbox"
+                  checked={billForm.enableStaffVibration}
+                  onChange={async (e) => {
+                    const next = { ...billForm, enableStaffVibration: e.target.checked };
+                    setBillForm(next);
+                    await api.updateBillSettings({ enableStaffVibration: e.target.checked });
+                    await loadAll();
+                    notify(`Mobile vibration alerts ${e.target.checked ? 'enabled' : 'disabled'}`);
+                  }}
+                />
+                Enable Mobile Vibration Alerts for Kitchen &amp; Staff
+              </label>
+            </div>
+          )}
+
+          {editingKitchen && (
+            <div
+              style={{
+                position: 'fixed',
+                inset: 0,
+                background: 'rgba(0,0,0,0.55)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 16,
+                zIndex: 60,
+              }}
+            >
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  await api.updateKitchen(editingKitchen.id, {
+                    name: editingKitchen.name,
+                    printerName: editingKitchen.printerName,
+                    prepTargetMinutes: editingKitchen.prepTargetMinutes,
+                  });
+                  setEditingKitchen(null);
+                  await loadAll();
+                  notify('Kitchen updated!');
+                }}
+                className="card"
+                style={{ width: '100%', maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 12 }}
+              >
+                <h2 style={{ margin: 0, fontSize: 18 }}>✏️ Edit Kitchen Station</h2>
+                <label style={{ fontSize: 12, fontWeight: 700 }}>
+                  Kitchen Name
+                  <input
+                    className="input"
+                    value={editingKitchen.name}
+                    onChange={(e) => setEditingKitchen({ ...editingKitchen, name: e.target.value })}
+                    required
+                  />
+                </label>
+                <label style={{ fontSize: 12, fontWeight: 700 }}>
+                  KOT Printer / Display Tag
+                  <input
+                    className="input"
+                    value={editingKitchen.printerName}
+                    onChange={(e) => setEditingKitchen({ ...editingKitchen, printerName: e.target.value })}
+                  />
+                </label>
+                <label style={{ fontSize: 12, fontWeight: 700 }}>
+                  Prep Target (Minutes)
+                  <input
+                    className="input"
+                    type="number"
+                    min="1"
+                    value={String(editingKitchen.prepTargetMinutes)}
+                    onChange={(e) =>
+                      setEditingKitchen({ ...editingKitchen, prepTargetMinutes: Number(e.target.value || 15) })
+                    }
+                  />
+                </label>
+                <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+                  <button type="button" className="btn btn-secondary" onClick={() => setEditingKitchen(null)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn btn-primary">
+                    Save Kitchen
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </div>
       )}
 

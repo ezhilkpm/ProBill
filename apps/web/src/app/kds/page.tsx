@@ -5,7 +5,7 @@ import type { KotStatus, OrderItem, RestaurantOrder } from '@amazon-model/shared
 import { playPortalTone } from '@/lib/audio';
 import { usePosStore } from '@/lib/store';
 
-const STATIONS = [
+const DEFAULT_STATIONS = [
   'All Kitchens',
   'Main Kitchen',
   'Tandoor & Grill',
@@ -23,6 +23,7 @@ function formatMinSec(ms: number): string {
 export default function KdsPage() {
   const { api } = usePosStore();
   const [orders, setOrders] = useState<RestaurantOrder[]>([]);
+  const [stations, setStations] = useState<string[]>(DEFAULT_STATIONS);
   const [station, setStation] = useState<string>('All Kitchens');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [kitchenAlert, setKitchenAlert] = useState<string | null>(null);
@@ -35,6 +36,9 @@ export default function KdsPage() {
     const [res, cfg] = await Promise.all([api.getOrders(), api.getConfig().catch(() => null)]);
     if (cfg) {
       toneEnabledRef.current = cfg.billSettings.enableStaffAlertTone ?? true;
+      if (cfg.kitchens && cfg.kitchens.length > 0) {
+        setStations(['All Kitchens', ...cfg.kitchens.filter((k) => k.isActive).map((k) => k.name)]);
+      }
     }
     const kitchenList = res.orders.filter(
       (o) =>
@@ -122,7 +126,7 @@ export default function KdsPage() {
       </div>
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {STATIONS.map((s) => (
+        {stations.map((s) => (
           <button
             key={s}
             onClick={() => setStation(s)}

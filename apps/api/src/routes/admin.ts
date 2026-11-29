@@ -5,6 +5,7 @@ import type {
   BillSettings,
   Coupon,
   DiningTable,
+  KitchenStation,
   MenuItem,
   PaymentOption,
   StaffPayrollRecord,
@@ -139,6 +140,27 @@ export function createAdminRouter(db: DatabaseSync): Router {
         enableStaffAlertTone: bs.enable_staff_alert_tone !== 0,
         enableStaffVibration: bs.enable_staff_vibration !== 0,
       } satisfies BillSettings,
+      kitchens: (
+        db
+          .prepare('SELECT id, name, printer_name, prep_target_minutes, is_active, sort_order FROM kitchen_stations ORDER BY sort_order ASC, name ASC')
+          .all() as {
+          id: string;
+          name: string;
+          printer_name: string;
+          prep_target_minutes: number;
+          is_active: number;
+          sort_order: number;
+        }[]
+      ).map(
+        (k): KitchenStation => ({
+          id: k.id,
+          name: k.name,
+          printerName: k.printer_name || '',
+          prepTargetMinutes: k.prep_target_minutes || 15,
+          isActive: Boolean(k.is_active),
+          sortOrder: k.sort_order || 0,
+        })
+      ),
     });
   });
 
@@ -340,6 +362,90 @@ export function createAdminRouter(db: DatabaseSync): Router {
     const id = String(req.params.id);
     db.prepare('UPDATE orders SET table_id = NULL WHERE table_id = ?').run(id);
     const resDel = db.prepare('DELETE FROM dining_tables WHERE id = ?').run(id);
+    res.json({ deleted: resDel.changes > 0 });
+  });
+
+  // Kitchens CRUD
+  router.post('/kitchens', (req, res) => {
+    const { name, printerName, prepTargetMinutes } = req.body as {
+      name?: string;
+      printerName?: string;
+      prepTargetMinutes?: number;
+    };
+    if (!name?.trim()) {
+      res.status(400).json({ error: 'Kitchen name is required' });
+      return;
+    }
+    const cleanName = name.trim();
+    const dup = db.prepare('SELECT id FROM kitchen_stations WHERE LOWER(name) = LOWER(?)').get(cleanName);
+    if (dup) {
+      res.status(409).json({ error: 'A kitchen with this name already exists' });
+      return;
+    }
+    const maxSort = db.prepare('SELECT COALESCE(MAX(sort_order), 0) as m FROM kitchen_stations').get() as { m: number };
+    const id = `kit_${crypto.randomUUID().slice(0, 8)}`;
+    const printer = (printerName || `KOT-${cleanName.slice(0, 8).toUpperCase().replace(/\s+/g, '')}`).trim();
+    const targetMin = Math.max(1, Math.round(Number(prepTargetMinutes || 15)));
+    const sortOrder = (maxSort.m || 0) + 1;
+
+    db.prepare(
+      'INSERT INTO kitchen_stations (id, name, printer_name, prep_target_minutes, is_active, sort_order) VALUES (?, ?, ?, ?, 1, ?)'
+    ).run(id, cleanName, printer, targetMin, sortOrder);
+
+    res.status(201).json({
+      kitchen: {
+        id,
+        name: cleanName,
+        printerName: printer,
+        prepTargetMinutes: targetMin,
+        isActive: true,
+        sortOrder,
+      } satisfies KitchenStation,
+    });
+  });
+
+  router.patch('/kitchens/:id', (req, res) => {
+    const id = String(req.params.id);
+    const cur = db.prepare('SELECT * FROM kitchen_stations WHERE id = ?').get(id) as
+      | { id: string; name: string; printer_name: string; prep_target_minutes: number; is_active: number; sort_order: number }
+      | undefined;
+    if (!cur) {
+      res.status(404).json({ error: 'Kitchen station not found' });
+      return;
+    }
+    const body = req.body as Partial<KitchenStation>;
+    const nextName = body.name?.trim() || cur.name;
+    const nextPrinter = body.printerName?.trim() ?? cur.printer_name;
+    const nextTarget = body.prepTargetMinutes !== undefined ? Math.max(1, Math.round(Number(body.prepTargetMinutes))) : cur.prep_target_minutes;
+    const nextActive = body.isActive === undefined ? cur.is_active : body.isActive ? 1 : 0;
+
+    db.prepare(
+      'UPDATE kitchen_stations SET name = ?, printer_name = ?, prep_target_minutes = ?, is_active = ? WHERE id = ?'
+    ).run(nextName, nextPrinter, nextTarget, nextActive, id);
+
+    if (nextName !== cur.name) {
+      db.prepare('UPDATE menu_items SET kitchen_station = ? WHERE kitchen_station = ?').run(nextName, cur.name);
+    }
+
+    res.json({
+      kitchen: {
+        id,
+        name: nextName,
+        printerName: nextPrinter,
+        prepTargetMinutes: nextTarget,
+        isActive: Boolean(nextActive),
+        sortOrder: cur.sort_order,
+      } satisfies KitchenStation,
+    });
+  });
+
+  router.delete('/kitchens/:id', (req, res) => {
+    const id = String(req.params.id);
+    const cur = db.prepare('SELECT name FROM kitchen_stations WHERE id = ?').get(id) as { name: string } | undefined;
+    const resDel = db.prepare('DELETE FROM kitchen_stations WHERE id = ?').run(id);
+    if (cur && resDel.changes > 0) {
+      db.prepare("UPDATE menu_items SET kitchen_station = 'Main Kitchen' WHERE kitchen_station = ?").run(cur.name);
+    }
     res.json({ deleted: resDel.changes > 0 });
   });
 
