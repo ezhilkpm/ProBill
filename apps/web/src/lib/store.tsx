@@ -13,8 +13,9 @@ interface PosStoreValue {
 
 const PosStoreContext = createContext<PosStoreValue | null>(null);
 function resolveWebApiBase(): string {
-  if (process.env.NEXT_PUBLIC_API_URL && process.env.NEXT_PUBLIC_API_URL.trim()) {
-    return process.env.NEXT_PUBLIC_API_URL.trim();
+  const envUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
+  if (envUrl && /^https?:\/\//i.test(envUrl)) {
+    return envUrl.replace(/\/+$/, '');
   }
   if (typeof window !== 'undefined') {
     const { protocol, hostname } = window.location;
