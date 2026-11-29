@@ -64,6 +64,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
       app_logo_url: string;
       background_logo_url: string;
       setup_completed: number;
+      enable_staff_alert_tone: number;
+      enable_staff_vibration: number;
     };
 
     res.json({
@@ -106,6 +108,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
         appLogoUrl: bs.app_logo_url || '',
         backgroundLogoUrl: bs.background_logo_url || '',
         setupCompleted: Boolean(bs.setup_completed),
+        enableStaffAlertTone: bs.enable_staff_alert_tone !== 0,
+        enableStaffVibration: bs.enable_staff_vibration !== 0,
       } satisfies BillSettings,
     });
   });
@@ -136,6 +140,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
       app_logo_url: string;
       background_logo_url: string;
       setup_completed: number;
+      enable_staff_alert_tone: number;
+      enable_staff_vibration: number;
     };
 
     const next: BillSettings = {
@@ -162,6 +168,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
       appLogoUrl: body.appLogoUrl ?? (current.app_logo_url || ''),
       backgroundLogoUrl: body.backgroundLogoUrl ?? (current.background_logo_url || ''),
       setupCompleted: body.setupCompleted ?? Boolean(current.setup_completed),
+      enableStaffAlertTone: body.enableStaffAlertTone ?? (current.enable_staff_alert_tone !== 0),
+      enableStaffVibration: body.enableStaffVibration ?? (current.enable_staff_vibration !== 0),
     };
 
     db.prepare(
@@ -172,7 +180,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
            default_tax_rate_bps = ?, print_language = ?,
            upi_vpa = ?, upi_merchant_name = ?, upi_require_ref = ?,
            card_terminal_mode = ?, card_require_ref = ?,
-           phone = ?, map_location = ?, web_logo_url = ?, app_logo_url = ?, background_logo_url = ?, setup_completed = ?
+           phone = ?, map_location = ?, web_logo_url = ?, app_logo_url = ?, background_logo_url = ?, setup_completed = ?,
+           enable_staff_alert_tone = ?, enable_staff_vibration = ?
        WHERE id = 'default'`
     ).run(
       next.restaurantName,
@@ -197,7 +206,9 @@ export function createAdminRouter(db: DatabaseSync): Router {
       next.webLogoUrl.trim(),
       next.appLogoUrl.trim(),
       next.backgroundLogoUrl.trim(),
-      next.setupCompleted ? 1 : 0
+      next.setupCompleted ? 1 : 0,
+      next.enableStaffAlertTone ? 1 : 0,
+      next.enableStaffVibration ? 1 : 0
     );
 
     res.json({ billSettings: next });
@@ -481,7 +492,7 @@ export function createAdminRouter(db: DatabaseSync): Router {
     const rows = db
       .prepare(
         `SELECT id, email, name, role, phone, aadhar_number, address, emergency_contact,
-                joining_date, base_salary_cents, bank_account, is_active, created_at
+                joining_date, base_salary_cents, bank_account, is_active, pin_code, pattern_code, created_at
          FROM staff_users ORDER BY created_at ASC`
       )
       .all() as {
@@ -497,6 +508,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
       base_salary_cents: number;
       bank_account: string;
       is_active: number;
+      pin_code?: string;
+      pattern_code?: string;
       created_at: string;
     }[];
 
@@ -513,6 +526,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
       baseSalaryCents: r.base_salary_cents || 0,
       bankAccount: r.bank_account || '',
       isActive: Boolean(r.is_active),
+      pinCode: r.pin_code || '1234',
+      patternCode: r.pattern_code || '1-2-3-6',
       createdAt: r.created_at,
     }));
 
@@ -532,6 +547,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
       joiningDate?: string;
       baseSalaryCents?: number;
       bankAccount?: string;
+      pinCode?: string;
+      patternCode?: string;
     };
 
     const aadharClean = (body.aadharNumber || '').replace(/\s+/g, '');
@@ -554,8 +571,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
     db.prepare(
       `INSERT INTO staff_users (
         id, email, password_hash, name, role, phone, aadhar_number, address,
-        emergency_contact, joining_date, base_salary_cents, bank_account, is_active, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+        emergency_contact, joining_date, base_salary_cents, bank_account, pin_code, pattern_code, is_active, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
     ).run(
       id,
       normalizedEmail,
@@ -569,6 +586,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
       body.joiningDate || now.slice(0, 10),
       Math.max(0, Math.round(Number(body.baseSalaryCents || 0))),
       (body.bankAccount || '').trim(),
+      (body.pinCode || '1234').trim(),
+      (body.patternCode || '1-2-3-6').trim(),
       now
     );
 

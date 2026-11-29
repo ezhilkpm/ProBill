@@ -113,9 +113,16 @@ function playWebAudio(notes: ToneNote[]): void {
   }
 }
 
-export function playStatusTone(kind: StatusToneKind): void {
+export function playStatusTone(
+  kind: StatusToneKind,
+  options?: { toneEnabled?: boolean; vibrationEnabled?: boolean }
+): void {
+  const toneEnabled = options?.toneEnabled ?? true;
+  const vibrationEnabled = options?.vibrationEnabled ?? true;
   const notes = TONE_PATTERNS[kind];
+
   if (Platform.OS === 'web') {
+    if (!toneEnabled) return;
     try {
       playWebAudio(notes);
     } catch {
@@ -125,7 +132,10 @@ export function playStatusTone(kind: StatusToneKind): void {
   }
 
   try {
-    Vibration.vibrate(kind === 'READY' || kind === 'PAID' ? [0, 120, 70, 120] : 100);
+    if (vibrationEnabled) {
+      Vibration.vibrate(kind === 'READY' || kind === 'PAID' ? [0, 120, 70, 120] : 100);
+    }
+    if (!toneEnabled) return;
     let uri = wavCache.get(kind);
     if (!uri) {
       uri = buildWavDataUri(notes);

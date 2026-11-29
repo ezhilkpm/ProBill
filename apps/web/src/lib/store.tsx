@@ -1,12 +1,14 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import { RestaurantApiClient, type StaffUser } from '@amazon-model/shared';
 
 interface PosStoreValue {
   api: RestaurantApiClient;
   apiBase: string;
   user: StaffUser | null;
+  authChecked: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => void;
 }
@@ -32,6 +34,9 @@ function resolveWebApiBase(): string {
 
 export function PosStoreProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<StaffUser | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const pathname = usePathname();
+  const router = useRouter();
   const apiBase = useMemo(() => resolveWebApiBase(), []);
 
   const api = useMemo(
@@ -45,12 +50,22 @@ export function PosStoreProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const token = typeof window !== 'undefined' ? localStorage.getItem('pos_token') : null;
-    if (!token) return;
+    if (!token) {
+      setAuthChecked(true);
+      return;
+    }
     api
       .me()
       .then((res) => setUser(res.user))
-      .catch(() => localStorage.removeItem('pos_token'));
+      .catch(() => localStorage.removeItem('pos_token'))
+      .finally(() => setAuthChecked(true));
   }, [api]);
+
+  useEffect(() => {
+    if (authChecked && !user && pathname !== '/login') {
+      router.replace('/login');
+    }
+  }, [authChecked, user, pathname, router]);
 
   const login = useCallback(
     async (email: string, password: string) => {
@@ -67,8 +82,14 @@ export function PosStoreProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <PosStoreContext.Provider value={{ api, apiBase, user, login, logout }}>
-      {children}
+    <PosStoreContext.Provider value={{ api, apiBase, user, authChecked, login, logout }}>
+      {!authChecked || (!user && pathname !== '/login') ? (
+        <div style={{ padding: 40, textAlign: 'center', fontWeight: 700, color: '#565959' }}>
+          Checking BistroPOS session...
+        </div>
+      ) : (
+        children
+      )}
     </PosStoreContext.Provider>
   );
 }

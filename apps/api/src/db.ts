@@ -222,6 +222,10 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
     "ALTER TABLE bill_settings ADD COLUMN app_logo_url TEXT NOT NULL DEFAULT '';",
     "ALTER TABLE bill_settings ADD COLUMN background_logo_url TEXT NOT NULL DEFAULT '';",
     'ALTER TABLE bill_settings ADD COLUMN setup_completed INTEGER NOT NULL DEFAULT 0;',
+    'ALTER TABLE bill_settings ADD COLUMN enable_staff_alert_tone INTEGER NOT NULL DEFAULT 1;',
+    'ALTER TABLE bill_settings ADD COLUMN enable_staff_vibration INTEGER NOT NULL DEFAULT 1;',
+    "ALTER TABLE staff_users ADD COLUMN pin_code TEXT NOT NULL DEFAULT '1234';",
+    "ALTER TABLE staff_users ADD COLUMN pattern_code TEXT NOT NULL DEFAULT '1-2-3-6';",
     "ALTER TABLE menu_items ADD COLUMN name_ta TEXT NOT NULL DEFAULT '';",
     "ALTER TABLE order_items ADD COLUMN item_name_ta TEXT NOT NULL DEFAULT '';",
     'ALTER TABLE orders ADD COLUMN token_number TEXT;',
@@ -338,7 +342,27 @@ function seedDatabase(db: DatabaseSync): void {
     );
   }
 
-  const existing = db.prepare('SELECT COUNT(*) as count FROM staff_users').get() as { count: number };
+  // Always ensure default Admin user (admin / Admin@123) exists
+  const adminExists = db
+    .prepare("SELECT id FROM staff_users WHERE LOWER(email) = 'admin'")
+    .get() as { id: string } | undefined;
+  if (!adminExists) {
+    db.prepare(
+      `INSERT INTO staff_users (id, email, password_hash, name, role, pin_code, pattern_code, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      'stf_admin',
+      'admin',
+      hashPassword('Admin@123'),
+      'Administrator',
+      'MANAGER',
+      '1234',
+      '1-2-3-6',
+      new Date().toISOString()
+    );
+  }
+
+  const existing = db.prepare('SELECT COUNT(*) as count FROM dining_tables').get() as { count: number };
   if (existing.count > 0) return;
 
   const now = new Date().toISOString();

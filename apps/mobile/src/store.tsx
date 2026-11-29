@@ -14,6 +14,9 @@ interface MobilePosValue {
   api: RestaurantApiClient;
   apiBase: string;
   user: StaffUser | null;
+  isUnlocked: boolean;
+  unlockSession: (user: StaffUser | null, token?: string) => void;
+  lockApp: () => void;
   activeOrder: RestaurantOrder | null;
   setActiveOrder: (order: RestaurantOrder | null) => void;
   statusAlert: StatusAlert | null;
@@ -51,8 +54,11 @@ const API_BASE = resolveApiBase();
 export function MobileStoreProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<StaffUser | null>(null);
+  const [isUnlocked, setIsUnlocked] = useState(false);
   const [activeOrder, setActiveOrder] = useState<RestaurantOrder | null>(null);
   const [statusAlert, setStatusAlert] = useState<StatusAlert | null>(null);
+  const toneEnabledRef = useRef(true);
+  const vibrationEnabledRef = useRef(true);
   const initializedRef = useRef(false);
   const orderStatusMapRef = useRef<Map<string, string>>(new Map());
   const itemStatusMapRef = useRef<Map<string, string>>(new Map());
@@ -69,13 +75,28 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
   );
 
   const triggerAlert = useCallback((message: string, kind: StatusToneKind) => {
-    playStatusTone(kind);
+    playStatusTone(kind, {
+      toneEnabled: toneEnabledRef.current,
+      vibrationEnabled: vibrationEnabledRef.current,
+    });
     setStatusAlert({ id: `${Date.now()}`, message, kind });
     if (alertTimerRef.current) clearTimeout(alertTimerRef.current);
     alertTimerRef.current = setTimeout(() => setStatusAlert(null), 5000);
   }, []);
 
   useEffect(() => {
+    const syncAlertSettings = () => {
+      api
+        .getConfig()
+        .then((cfg) => {
+          toneEnabledRef.current = cfg.billSettings.enableStaffAlertTone ?? true;
+          vibrationEnabledRef.current = cfg.billSettings.enableStaffVibration ?? true;
+        })
+        .catch(() => {});
+    };
+    syncAlertSettings();
+    const cfgTimer = setInterval(syncAlertSettings, 10000);
+
     const checkStatuses = () => {
       api
         .getOrders()
@@ -142,8 +163,21 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
 
     checkStatuses();
     const timer = setInterval(checkStatuses, 4000);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      clearInterval(cfgTimer);
+    };
   }, [api, triggerAlert]);
+
+  const unlockSession = useCallback((staffUser: StaffUser | null, nextToken?: string) => {
+    if (nextToken) setToken(nextToken);
+    if (staffUser) setUser(staffUser);
+    setIsUnlocked(true);
+  }, []);
+
+  const lockApp = useCallback(() => {
+    setIsUnlocked(false);
+  }, []);
 
   const dismissStatusAlert = useCallback(() => {
     setStatusAlert(null);
@@ -166,6 +200,9 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
         api,
         apiBase: API_BASE,
         user,
+        isUnlocked,
+        unlockSession,
+        lockApp,
         activeOrder,
         setActiveOrder,
         statusAlert,

@@ -1,6 +1,7 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { LockScreen } from '../src/LockScreen';
 import { MobileStoreProvider, useMobileStore } from '../src/store';
 
 function StatusBanner() {
@@ -21,23 +22,34 @@ function StatusBanner() {
   );
 }
 
+function AppContent() {
+  const { isUnlocked } = useMobileStore();
+  if (!isUnlocked) {
+    return <LockScreen />;
+  }
+
+  return (
+    <View style={{ flex: 1 }}>
+      <Stack
+        screenOptions={{
+          headerStyle: { backgroundColor: '#131921' },
+          headerTintColor: '#ffffff',
+          headerTitleStyle: { fontWeight: '700' },
+        }}
+      >
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="table/[id]" options={{ title: 'Table Order' }} />
+      </Stack>
+      <StatusBanner />
+    </View>
+  );
+}
+
 export default function RootLayout() {
   return (
     <MobileStoreProvider>
       <StatusBar style="light" />
-      <View style={{ flex: 1 }}>
-        <Stack
-          screenOptions={{
-            headerStyle: { backgroundColor: '#131921' },
-            headerTintColor: '#ffffff',
-            headerTitleStyle: { fontWeight: '700' },
-          }}
-        >
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen name="table/[id]" options={{ title: 'Table Order' }} />
-        </Stack>
-        <StatusBanner />
-      </View>
+      <AppContent />
     </MobileStoreProvider>
   );
 }

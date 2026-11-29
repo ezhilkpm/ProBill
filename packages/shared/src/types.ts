@@ -13,6 +13,8 @@ export interface StaffUser {
   baseSalaryCents?: number;
   bankAccount?: string;
   isActive?: boolean;
+  pinCode?: string;
+  patternCode?: string;
   createdAt: string;
 }
 
@@ -150,6 +152,8 @@ export interface BillSettings {
   appLogoUrl: string;
   backgroundLogoUrl: string;
   setupCompleted: boolean;
+  enableStaffAlertTone: boolean;
+  enableStaffVibration: boolean;
 }
 
 export interface AdminConfig {

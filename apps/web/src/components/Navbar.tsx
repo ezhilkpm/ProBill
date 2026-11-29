@@ -21,6 +21,10 @@ export function Navbar() {
       .catch(() => {});
   }, [api, pathname]);
 
+  if (!user && pathname === '/login') {
+    return null;
+  }
+
   const navLink = (href: string, label: string) => {
     const active = pathname === href;
     return (

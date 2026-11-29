@@ -78,6 +78,13 @@ export class RestaurantApiClient {
     });
   }
 
+  verifyMobileLock(input: { mode: 'PIN' | 'PATTERN'; code: string }): Promise<AuthResponse> {
+    return this.request<AuthResponse>('/auth/verify-lock', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
   me(): Promise<{ user: StaffUser }> {
     return this.request<{ user: StaffUser }>('/auth/me');
   }

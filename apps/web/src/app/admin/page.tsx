@@ -518,6 +518,14 @@ export default function AdminPage() {
                 <input type="checkbox" checked={billForm.cardRequireRef} onChange={(e) => setBillForm({ ...billForm, cardRequireRef: e.target.checked })} />
                 Require Card Approval Code / RRN / Last 4 Digits before Biller confirms
               </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, gridColumn: '1 / -1' }}>
+                <input type="checkbox" checked={billForm.enableStaffAlertTone} onChange={(e) => setBillForm({ ...billForm, enableStaffAlertTone: e.target.checked })} />
+                🔔 Enable Staff Alert Tone (Web &amp; Mobile)
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, gridColumn: '1 / -1' }}>
+                <input type="checkbox" checked={billForm.enableStaffVibration} onChange={(e) => setBillForm({ ...billForm, enableStaffVibration: e.target.checked })} />
+                📳 Enable Staff Vibration Alerts (Mobile)
+              </label>
             </div>
           )}
 
@@ -734,6 +742,8 @@ export default function AdminPage() {
                   upiRequireRef: billForm.upiRequireRef,
                   cardTerminalMode: billForm.cardTerminalMode,
                   cardRequireRef: billForm.cardRequireRef,
+                  enableStaffAlertTone: billForm.enableStaffAlertTone,
+                  enableStaffVibration: billForm.enableStaffVibration,
                 });
                 await loadAll();
                 notify('UPI & Card verification settings saved!');
@@ -802,6 +812,24 @@ export default function AdminPage() {
                     onChange={(e) => setBillForm({ ...billForm, cardRequireRef: e.target.checked })}
                   />
                   Require Card Approval Code / RRN / Last 4 Digits before Biller confirms
+                </label>
+
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    checked={billForm.enableStaffAlertTone}
+                    onChange={(e) => setBillForm({ ...billForm, enableStaffAlertTone: e.target.checked })}
+                  />
+                  🔔 Staff Alert Tone ON
+                </label>
+
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    checked={billForm.enableStaffVibration}
+                    onChange={(e) => setBillForm({ ...billForm, enableStaffVibration: e.target.checked })}
+                  />
+                  📳 Staff Vibration ON
                 </label>
               </div>
 
