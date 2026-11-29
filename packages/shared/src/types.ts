@@ -42,6 +42,35 @@ export interface AuthResponse {
   user: StaffUser;
 }
 
+export interface StaffActivityLog {
+  id: string;
+  staffId: string;
+  staffName: string;
+  staffRole: StaffRole;
+  action: 'LOGIN' | 'LOGOUT' | 'MOBILE_UNLOCK' | 'ORDER_CREATED' | 'KOT_SENT' | 'PAYMENT_SETTLED';
+  source: 'WEB' | 'MOBILE';
+  details: string;
+  createdAt: string;
+}
+
+export interface StaffEfficiencyMetric {
+  staffId: string;
+  name: string;
+  username: string;
+  role: StaffRole;
+  isActive: boolean;
+  isOnline: boolean;
+  lastLoginAt: string | null;
+  lastLogoutAt: string | null;
+  ordersToday: number;
+  customersToday: number;
+  revenueTodayCents: number;
+  ordersTotal: number;
+  revenueTotalCents: number;
+  avgOrderValueCents: number;
+  efficiencyScore: number;
+}
+
 export type TableStatus = 'AVAILABLE' | 'OCCUPIED' | 'BILLED';
 
 export interface DiningTable {

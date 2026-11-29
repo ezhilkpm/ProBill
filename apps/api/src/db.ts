@@ -191,6 +191,17 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
       target_portions INTEGER NOT NULL DEFAULT 0,
       UNIQUE(plan_date, menu_item_id)
     );
+
+    CREATE TABLE IF NOT EXISTS staff_activity_logs (
+      id TEXT PRIMARY KEY,
+      staff_id TEXT NOT NULL,
+      staff_name TEXT NOT NULL,
+      staff_role TEXT NOT NULL,
+      action TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'WEB',
+      details TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
   `);
 
   // Safe migrations for existing DBs

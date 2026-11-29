@@ -552,21 +552,25 @@ export function createAdminRouter(db: DatabaseSync): Router {
     };
 
     const aadharClean = (body.aadharNumber || '').replace(/\s+/g, '');
-    if (!body.name?.trim() || !body.email?.trim() || !/^\d{12}$/.test(aadharClean)) {
-      res.status(400).json({ error: 'Name, email, and a valid 12-digit Aadhar number are required' });
+    if (!body.name?.trim() || !body.email?.trim()) {
+      res.status(400).json({ error: 'Name and username/email are required' });
+      return;
+    }
+    if (aadharClean && !/^\d{12}$/.test(aadharClean)) {
+      res.status(400).json({ error: 'Aadhar number must be 12 digits if provided' });
       return;
     }
 
     const normalizedEmail = body.email.trim().toLowerCase();
     const exists = db.prepare('SELECT id FROM staff_users WHERE email = ?').get(normalizedEmail);
     if (exists) {
-      res.status(409).json({ error: 'A staff user with this email already exists' });
+      res.status(409).json({ error: 'A staff user with this username/email already exists' });
       return;
     }
 
     const id = `stf_${crypto.randomUUID().slice(0, 8)}`;
     const now = new Date().toISOString();
-    const formattedAadhar = aadharClean.replace(/(\d{4})(\d{4})(\d{4})/, '$1 $2 $3');
+    const formattedAadhar = aadharClean ? aadharClean.replace(/(\d{4})(\d{4})(\d{4})/, '$1 $2 $3') : '';
 
     db.prepare(
       `INSERT INTO staff_users (
@@ -617,14 +621,22 @@ export function createAdminRouter(db: DatabaseSync): Router {
       res.status(404).json({ error: 'Staff user not found' });
       return;
     }
-    const body = req.body as Partial<StaffUser>;
+    const body = req.body as Partial<StaffUser> & { password?: string };
+    const nextEmail = body.email?.trim() ? body.email.trim().toLowerCase() : String(cur.email);
+    const nextPasswordHash =
+      body.password && body.password.trim().length > 0
+        ? hashPassword(body.password.trim())
+        : String(cur.password_hash);
+
     db.prepare(
       `UPDATE staff_users
-       SET name = ?, role = ?, phone = ?, aadhar_number = ?, address = ?, emergency_contact = ?,
-           joining_date = ?, base_salary_cents = ?, bank_account = ?, is_active = ?
+       SET email = ?, password_hash = ?, name = ?, role = ?, phone = ?, aadhar_number = ?, address = ?, emergency_contact = ?,
+           joining_date = ?, base_salary_cents = ?, bank_account = ?, is_active = ?, pin_code = ?, pattern_code = ?
        WHERE id = ?`
     ).run(
-      String(body.name?.trim() ?? cur.name),
+      nextEmail,
+      nextPasswordHash,
+      String(body.name?.trim() || cur.name),
       String(body.role ?? cur.role),
       String(body.phone?.trim() ?? cur.phone ?? ''),
       String(body.aadharNumber?.trim() ?? cur.aadhar_number ?? ''),
@@ -634,6 +646,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
       Number(body.baseSalaryCents ?? cur.base_salary_cents ?? 0),
       String(body.bankAccount?.trim() ?? cur.bank_account ?? ''),
       body.isActive === undefined ? Number(cur.is_active ?? 1) : body.isActive ? 1 : 0,
+      String(body.pinCode?.trim() || cur.pin_code || '1234'),
+      String(body.patternCode?.trim() || cur.pattern_code || '1-2-3-6'),
       id
     );
 
@@ -652,8 +666,108 @@ export function createAdminRouter(db: DatabaseSync): Router {
         baseSalaryCents: Number(updated.base_salary_cents || 0),
         bankAccount: String(updated.bank_account || ''),
         isActive: Boolean(updated.is_active),
+        pinCode: String(updated.pin_code || '1234'),
+        patternCode: String(updated.pattern_code || '1-2-3-6'),
         createdAt: String(updated.created_at),
       } satisfies StaffUser,
+    });
+  });
+
+  router.get('/staff-analytics', (req, res) => {
+    const staffFilter = typeof req.query.staffId === 'string' ? req.query.staffId.trim() : '';
+    const todayPrefix = new Date().toISOString().slice(0, 10);
+
+    const logRows = (
+      staffFilter
+        ? db
+            .prepare(
+              'SELECT * FROM staff_activity_logs WHERE staff_id = ? ORDER BY created_at DESC LIMIT 150'
+            )
+            .all(staffFilter)
+        : db.prepare('SELECT * FROM staff_activity_logs ORDER BY created_at DESC LIMIT 150').all()
+    ) as {
+      id: string;
+      staff_id: string;
+      staff_name: string;
+      staff_role: StaffRole;
+      action: 'LOGIN' | 'LOGOUT' | 'MOBILE_UNLOCK' | 'ORDER_CREATED' | 'KOT_SENT' | 'PAYMENT_SETTLED';
+      source: 'WEB' | 'MOBILE';
+      details: string;
+      created_at: string;
+    }[];
+
+    const staffRows = db
+      .prepare('SELECT id, email, name, role, is_active FROM staff_users ORDER BY created_at ASC')
+      .all() as { id: string; email: string; name: string; role: StaffRole; is_active: number }[];
+
+    const orderRows = db
+      .prepare('SELECT staff_id, status, total_cents, created_at FROM orders WHERE status != ?')
+      .all('CANCELLED') as {
+      staff_id: string | null;
+      status: string;
+      total_cents: number;
+      created_at: string;
+    }[];
+
+    const allLogs = db
+      .prepare('SELECT staff_id, action, created_at FROM staff_activity_logs ORDER BY created_at DESC')
+      .all() as { staff_id: string; action: string; created_at: string }[];
+
+    const metrics = staffRows.map((s) => {
+      const myLogs = allLogs.filter((l) => l.staff_id === s.id);
+      const latestLog = myLogs[0];
+      const lastLogin = myLogs.find((l) => l.action === 'LOGIN' || l.action === 'MOBILE_UNLOCK');
+      const lastLogout = myLogs.find((l) => l.action === 'LOGOUT');
+
+      const myOrders = orderRows.filter((o) => o.staff_id === s.id);
+      const myOrdersToday = myOrders.filter((o) => o.created_at.startsWith(todayPrefix));
+      const paidOrders = myOrders.filter((o) => o.status === 'PAID');
+      const paidToday = myOrdersToday.filter((o) => o.status === 'PAID');
+
+      const revenueTodayCents = paidToday.reduce((sum, o) => sum + o.total_cents, 0);
+      const revenueTotalCents = paidOrders.reduce((sum, o) => sum + o.total_cents, 0);
+      const avgOrderValueCents =
+        paidOrders.length > 0 ? Math.round(revenueTotalCents / paidOrders.length) : 0;
+
+      const isOnline = Boolean(
+        latestLog && (latestLog.action === 'LOGIN' || latestLog.action === 'MOBILE_UNLOCK')
+      );
+      const efficiencyScore = Math.min(
+        100,
+        (isOnline ? 20 : 0) + myOrdersToday.length * 15 + paidToday.length * 10
+      );
+
+      return {
+        staffId: s.id,
+        name: s.name,
+        username: s.email,
+        role: s.role,
+        isActive: Boolean(s.is_active),
+        isOnline,
+        lastLoginAt: lastLogin?.created_at || null,
+        lastLogoutAt: lastLogout?.created_at || null,
+        ordersToday: myOrdersToday.length,
+        customersToday: myOrdersToday.length,
+        revenueTodayCents,
+        ordersTotal: myOrders.length,
+        revenueTotalCents,
+        avgOrderValueCents,
+        efficiencyScore,
+      };
+    });
+
+    res.json({
+      logs: logRows.map((l) => ({
+        id: l.id,
+        staffId: l.staff_id,
+        staffName: l.staff_name,
+        staffRole: l.staff_role,
+        action: l.action,
+        source: l.source,
+        details: l.details,
+        createdAt: l.created_at,
+      })),
+      metrics,
     });
   });
 

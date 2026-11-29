@@ -14,6 +14,8 @@ import type {
   PaymentMethod,
   PaymentOption,
   RestaurantOrder,
+  StaffActivityLog,
+  StaffEfficiencyMetric,
   StaffPayrollRecord,
   StaffRole,
   StaffUser,
@@ -82,6 +84,13 @@ export class RestaurantApiClient {
     return this.request<AuthResponse>('/auth/verify-lock', {
       method: 'POST',
       body: JSON.stringify(input),
+    });
+  }
+
+  logoutSession(input?: { source?: 'WEB' | 'MOBILE' }): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>('/auth/logout', {
+      method: 'POST',
+      body: JSON.stringify(input || { source: 'WEB' }),
     });
   }
 
@@ -277,12 +286,23 @@ export class RestaurantApiClient {
       baseSalaryCents: number;
       bankAccount: string;
       isActive: boolean;
+      email: string;
+      password: string;
+      pinCode: string;
+      patternCode: string;
     }>
   ): Promise<{ staff: StaffUser }> {
     return this.request<{ staff: StaffUser }>(`/admin/staff/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(input),
     });
+  }
+
+  getStaffAnalytics(staffId?: string): Promise<{ logs: StaffActivityLog[]; metrics: StaffEfficiencyMetric[] }> {
+    const qs = staffId ? `?staffId=${encodeURIComponent(staffId)}` : '';
+    return this.request<{ logs: StaffActivityLog[]; metrics: StaffEfficiencyMetric[] }>(
+      `/admin/staff-analytics${qs}`
+    );
   }
 
   deleteStaff(id: string): Promise<{ deleted: boolean }> {

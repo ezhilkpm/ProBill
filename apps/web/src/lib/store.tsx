@@ -77,9 +77,10 @@ export function PosStoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(() => {
+    void api.logoutSession({ source: 'WEB' }).catch(() => {});
     localStorage.removeItem('pos_token');
     setUser(null);
-  }, []);
+  }, [api]);
 
   return (
     <PosStoreContext.Provider value={{ api, apiBase, user, authChecked, login, logout }}>

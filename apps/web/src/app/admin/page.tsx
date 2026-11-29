@@ -12,6 +12,8 @@ import {
   type PaymentOption,
   type PrintLanguage,
   type RestaurantOrder,
+  type StaffActivityLog,
+  type StaffEfficiencyMetric,
   type StaffPayrollRecord,
   type StaffRole,
   type StaffUser,
@@ -19,7 +21,7 @@ import {
 import { PrintableReceipt } from '@/components/PrintableReceipt';
 import { usePosStore } from '@/lib/store';
 
-type AdminTab = 'setup' | 'menu' | 'tables' | 'payments' | 'coupons' | 'bill' | 'staff';
+type AdminTab = 'setup' | 'menu' | 'tables' | 'payments' | 'coupons' | 'bill' | 'staff' | 'activity';
 
 export default function AdminPage() {
   const { api, user } = usePosStore();
@@ -69,7 +71,15 @@ export default function AdminPage() {
   const [stfJoiningDate, setStfJoiningDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [stfSalary, setStfSalary] = useState('18000');
   const [stfBank, setStfBank] = useState('');
+  const [stfPin, setStfPin] = useState('1234');
+  const [stfPattern, setStfPattern] = useState('1-2-3-6');
   const [stfError, setStfError] = useState<string | null>(null);
+
+  const [editingStaff, setEditingStaff] = useState<StaffUser | null>(null);
+  const [editStaffPassword, setEditStaffPassword] = useState('');
+  const [activityLogs, setActivityLogs] = useState<StaffActivityLog[]>([]);
+  const [efficiencyMetrics, setEfficiencyMetrics] = useState<StaffEfficiencyMetric[]>([]);
+  const [logStaffFilter, setLogStaffFilter] = useState('');
 
   const [payStaffId, setPayStaffId] = useState('');
   const [payMonth, setPayMonth] = useState(() => new Date().toISOString().slice(0, 7));
@@ -80,13 +90,14 @@ export default function AdminPage() {
   const [payNotes, setPayNotes] = useState('');
 
   const loadAll = useCallback(async () => {
-    const [mRes, tRes, cRes, sRes, pRes, oRes] = await Promise.all([
+    const [mRes, tRes, cRes, sRes, pRes, oRes, aRes] = await Promise.all([
       api.getMenu({ includeUnavailable: true }),
       api.getTables(true),
       api.getConfig(),
       api.getStaff(),
       api.getPayroll(),
       api.getOrders(),
+      api.getStaffAnalytics(logStaffFilter || undefined),
     ]);
     setCategories(mRes.categories);
     setMenuItems(mRes.items);
@@ -96,10 +107,12 @@ export default function AdminPage() {
     setStaffList(sRes.staff);
     setPayrollList(pRes.payroll);
     setOrders(oRes.orders);
+    setActivityLogs(aRes.logs);
+    setEfficiencyMetrics(aRes.metrics);
     if (!payStaffId && sRes.staff.length > 0) {
       setPayStaffId(sRes.staff[0].id);
     }
-  }, [api, payStaffId]);
+  }, [api, payStaffId, logStaffFilter]);
 
   useEffect(() => {
     void loadAll();
@@ -108,9 +121,16 @@ export default function AdminPage() {
         .getOrders()
         .then((res) => setOrders(res.orders))
         .catch(() => {});
+      api
+        .getStaffAnalytics(logStaffFilter || undefined)
+        .then((res) => {
+          setActivityLogs(res.logs);
+          setEfficiencyMetrics(res.metrics);
+        })
+        .catch(() => {});
     }, 4000);
     return () => clearInterval(timer);
-  }, [api, loadAll]);
+  }, [api, loadAll, logStaffFilter]);
 
   const notify = (text: string) => {
     setMsg(text);
@@ -335,6 +355,7 @@ export default function AdminPage() {
         {tabBtn('coupons', '🏷️ Coupons & Discounts')}
         {tabBtn('bill', '🖨️ Bill Print Words & Details')}
         {tabBtn('staff', '👥 User Database & Payroll')}
+        {tabBtn('activity', '📊 Staff Activity & Efficiency')}
       </div>
 
       {tab === 'setup' && billForm && (
@@ -1060,8 +1081,8 @@ export default function AdminPage() {
             {stfError && <div style={{ color: '#b12704', fontSize: 13, fontWeight: 600 }}>{stfError}</div>}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
               <input className="input" placeholder="Full Name *" value={stfName} onChange={(e) => setStfName(e.target.value)} required />
-              <input className="input" type="email" placeholder="Email *" value={stfEmail} onChange={(e) => setStfEmail(e.target.value)} required />
-              <input className="input" placeholder="Password" value={stfPassword} onChange={(e) => setStfPassword(e.target.value)} />
+              <input className="input" type="text" placeholder="Username or Email *" value={stfEmail} onChange={(e) => setStfEmail(e.target.value)} required />
+              <input className="input" placeholder="Password *" value={stfPassword} onChange={(e) => setStfPassword(e.target.value)} required />
               <select className="input" value={stfRole} onChange={(e) => setStfRole(e.target.value as StaffRole)}>
                 <option value="WAITER">WAITER</option>
                 <option value="CASHIER">CASHIER</option>
@@ -1069,7 +1090,9 @@ export default function AdminPage() {
                 <option value="MANAGER">MANAGER</option>
               </select>
               <input className="input" placeholder="Phone Number" value={stfPhone} onChange={(e) => setStfPhone(e.target.value)} />
-              <input className="input" placeholder="Aadhar No (12 digits) *" value={stfAadhar} onChange={(e) => setStfAadhar(e.target.value)} required />
+              <input className="input" placeholder="Aadhar No (12 digits, optional)" value={stfAadhar} onChange={(e) => setStfAadhar(e.target.value)} />
+              <input className="input" placeholder="Mobile PIN (4 digits)" value={stfPin} onChange={(e) => setStfPin(e.target.value)} />
+              <input className="input" placeholder="Mobile Pattern (e.g. 1-2-3-6)" value={stfPattern} onChange={(e) => setStfPattern(e.target.value)} />
               <label style={{ fontSize: 12, fontWeight: 600 }}>
                 Joining Date
                 <input className="input" type="date" value={stfJoiningDate} onChange={(e) => setStfJoiningDate(e.target.value)} />
@@ -1117,18 +1140,14 @@ export default function AdminPage() {
 
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <button
-                    onClick={async () => {
-                      const nextSal = prompt(`New monthly salary (₹) for ${s.name}:`, String((s.baseSalaryCents || 0) / 100));
-                      if (nextSal !== null) {
-                        await api.updateStaff(s.id, { baseSalaryCents: Math.round(Number(nextSal || 0) * 100) });
-                        await loadAll();
-                        notify(`Updated salary for ${s.name}`);
-                      }
+                    onClick={() => {
+                      setEditingStaff(s);
+                      setEditStaffPassword('');
                     }}
-                    className="btn btn-secondary"
+                    className="btn btn-primary"
                     style={{ fontSize: 12 }}
                   >
-                    ✏️ Edit Salary
+                    ✏️ Edit Profile / Password / Role
                   </button>
                   <button
                     onClick={async () => {
@@ -1251,6 +1270,255 @@ export default function AdminPage() {
               ))
             )}
           </div>
+        </div>
+      )}
+
+      {tab === 'activity' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 18 }}>📊 Live Staff Work Efficiency &amp; Daily Earnings</h2>
+                <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                  Auto-updates every 4 seconds · Tracks attendance, customers attended, daily earnings, and efficiency.
+                </div>
+              </div>
+              <button onClick={() => void loadAll()} className="btn btn-secondary" style={{ fontSize: 12 }}>
+                🔄 Refresh Live
+              </button>
+            </div>
+
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead>
+                  <tr style={{ borderBottom: '2px solid var(--amz-border)', textAlign: 'left' }}>
+                    <th style={{ padding: 8 }}>Staff</th>
+                    <th style={{ padding: 8 }}>Role</th>
+                    <th style={{ padding: 8 }}>Status</th>
+                    <th style={{ padding: 8 }}>Customers Today</th>
+                    <th style={{ padding: 8 }}>Earned Today</th>
+                    <th style={{ padding: 8 }}>All-Time Orders</th>
+                    <th style={{ padding: 8 }}>All-Time Earned</th>
+                    <th style={{ padding: 8 }}>Avg Bill</th>
+                    <th style={{ padding: 8 }}>Efficiency</th>
+                    <th style={{ padding: 8 }}>Last Login / Logout</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {efficiencyMetrics.map((m) => (
+                    <tr key={m.staffId} style={{ borderBottom: '1px solid #eee' }}>
+                      <td style={{ padding: 8, fontWeight: 700 }}>
+                        {m.name}
+                        <div style={{ fontSize: 11, color: 'var(--amz-muted)', fontWeight: 400 }}>{m.username}</div>
+                      </td>
+                      <td style={{ padding: 8 }}>{m.role}</td>
+                      <td style={{ padding: 8, fontWeight: 700, color: m.isOnline ? '#007600' : '#565959' }}>
+                        {m.isOnline ? '🟢 ONLINE' : '⚪ OFFLINE'}
+                      </td>
+                      <td style={{ padding: 8, fontWeight: 700 }}>{m.customersToday}</td>
+                      <td style={{ padding: 8, fontWeight: 800, color: '#007600' }}>{formatCurrency(m.revenueTodayCents)}</td>
+                      <td style={{ padding: 8 }}>{m.ordersTotal}</td>
+                      <td style={{ padding: 8, fontWeight: 700 }}>{formatCurrency(m.revenueTotalCents)}</td>
+                      <td style={{ padding: 8 }}>{formatCurrency(m.avgOrderValueCents)}</td>
+                      <td style={{ padding: 8 }}>
+                        <span
+                          style={{
+                            padding: '2px 8px',
+                            borderRadius: 12,
+                            fontWeight: 800,
+                            fontSize: 12,
+                            background: m.efficiencyScore >= 60 ? '#dcfce7' : m.efficiencyScore >= 25 ? '#fef3c7' : '#f1f5f9',
+                            color: m.efficiencyScore >= 60 ? '#166534' : m.efficiencyScore >= 25 ? '#92400e' : '#475569',
+                          }}
+                        >
+                          {m.efficiencyScore}%
+                        </span>
+                      </td>
+                      <td style={{ padding: 8, fontSize: 11, color: 'var(--amz-muted)' }}>
+                        <div>In: {m.lastLoginAt ? new Date(m.lastLoginAt).toLocaleString() : '—'}</div>
+                        <div>Out: {m.lastLogoutAt ? new Date(m.lastLogoutAt).toLocaleString() : '—'}</div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <h2 style={{ margin: 0, fontSize: 18 }}>🕒 Permanent Login &amp; Logout Activity Logs ({activityLogs.length})</h2>
+              <select
+                className="input"
+                style={{ width: 220 }}
+                value={logStaffFilter}
+                onChange={(e) => setLogStaffFilter(e.target.value)}
+              >
+                <option value="">All Staff Members</option>
+                {staffList.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.role})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {activityLogs.length === 0 ? (
+              <div style={{ color: 'var(--amz-muted)', fontSize: 13 }}>No login/logout activity recorded yet.</div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 420, overflowY: 'auto' }}>
+                {activityLogs.map((log) => (
+                  <div
+                    key={log.id}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      borderBottom: '1px solid #eee',
+                      paddingBottom: 6,
+                      fontSize: 13,
+                      gap: 10,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div>
+                      <strong>{log.staffName}</strong> ({log.staffRole}) ·{' '}
+                      <span
+                        style={{
+                          fontWeight: 800,
+                          color: log.action === 'LOGOUT' ? '#b12704' : '#007600',
+                        }}
+                      >
+                        {log.action}
+                      </span>{' '}
+                      · <span style={{ fontSize: 11, color: 'var(--amz-muted)' }}>{log.source}</span>
+                      {log.details ? <span style={{ fontSize: 12, color: 'var(--amz-muted)' }}> — {log.details}</span> : null}
+                    </div>
+                    <span style={{ fontSize: 11, color: 'var(--amz-muted)' }}>
+                      {new Date(log.createdAt).toLocaleString()}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {editingStaff && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+            zIndex: 60,
+          }}
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await api.updateStaff(editingStaff.id, {
+                name: editingStaff.name,
+                email: editingStaff.email,
+                role: editingStaff.role,
+                phone: editingStaff.phone || '',
+                aadharNumber: editingStaff.aadharNumber || '',
+                address: editingStaff.address || '',
+                emergencyContact: editingStaff.emergencyContact || '',
+                joiningDate: editingStaff.joiningDate || '',
+                baseSalaryCents: editingStaff.baseSalaryCents || 0,
+                bankAccount: editingStaff.bankAccount || '',
+                pinCode: editingStaff.pinCode || '1234',
+                patternCode: editingStaff.patternCode || '1-2-3-6',
+                isActive: editingStaff.isActive ?? true,
+                ...(editStaffPassword.trim() ? { password: editStaffPassword.trim() } : {}),
+              });
+              setEditingStaff(null);
+              setEditStaffPassword('');
+              await loadAll();
+              notify(`Updated full profile for ${editingStaff.name}`);
+            }}
+            className="card"
+            style={{ width: '100%', maxWidth: 640, maxHeight: '90vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}
+          >
+            <h2 style={{ margin: 0, fontSize: 18 }}>✏️ Edit Staff Profile, Role &amp; Reset Password</h2>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
+              <label style={{ fontSize: 12, fontWeight: 700 }}>
+                Full Name
+                <input className="input" value={editingStaff.name} onChange={(e) => setEditingStaff({ ...editingStaff, name: e.target.value })} required />
+              </label>
+              <label style={{ fontSize: 12, fontWeight: 700 }}>
+                Username / Email
+                <input className="input" type="text" value={editingStaff.email} onChange={(e) => setEditingStaff({ ...editingStaff, email: e.target.value })} required />
+              </label>
+              <label style={{ fontSize: 12, fontWeight: 700 }}>
+                Role (Admin Assigned)
+                <select className="input" value={editingStaff.role} onChange={(e) => setEditingStaff({ ...editingStaff, role: e.target.value as StaffRole })}>
+                  <option value="WAITER">WAITER</option>
+                  <option value="CASHIER">CASHIER</option>
+                  <option value="CHEF">CHEF</option>
+                  <option value="MANAGER">MANAGER</option>
+                </select>
+              </label>
+              <label style={{ fontSize: 12, fontWeight: 700 }}>
+                Reset Password (leave blank to keep)
+                <input className="input" type="text" placeholder="Enter new password..." value={editStaffPassword} onChange={(e) => setEditStaffPassword(e.target.value)} />
+              </label>
+              <label style={{ fontSize: 12, fontWeight: 700 }}>
+                Mobile PIN (4 digits)
+                <input className="input" value={editingStaff.pinCode || '1234'} onChange={(e) => setEditingStaff({ ...editingStaff, pinCode: e.target.value })} />
+              </label>
+              <label style={{ fontSize: 12, fontWeight: 700 }}>
+                Mobile Pattern (e.g. 1-2-3-6)
+                <input className="input" value={editingStaff.patternCode || '1-2-3-6'} onChange={(e) => setEditingStaff({ ...editingStaff, patternCode: e.target.value })} />
+              </label>
+              <label style={{ fontSize: 12, fontWeight: 700 }}>
+                Phone
+                <input className="input" value={editingStaff.phone || ''} onChange={(e) => setEditingStaff({ ...editingStaff, phone: e.target.value })} />
+              </label>
+              <label style={{ fontSize: 12, fontWeight: 700 }}>
+                Aadhar Number
+                <input className="input" value={editingStaff.aadharNumber || ''} onChange={(e) => setEditingStaff({ ...editingStaff, aadharNumber: e.target.value })} />
+              </label>
+              <label style={{ fontSize: 12, fontWeight: 700 }}>
+                Monthly Salary (₹)
+                <input
+                  className="input"
+                  type="number"
+                  value={String((editingStaff.baseSalaryCents || 0) / 100)}
+                  onChange={(e) => setEditingStaff({ ...editingStaff, baseSalaryCents: Math.round(Number(e.target.value || 0) * 100) })}
+                />
+              </label>
+              <label style={{ fontSize: 12, fontWeight: 700 }}>
+                Joining Date
+                <input className="input" type="date" value={editingStaff.joiningDate || ''} onChange={(e) => setEditingStaff({ ...editingStaff, joiningDate: e.target.value })} />
+              </label>
+              <label style={{ fontSize: 12, fontWeight: 700 }}>
+                Bank Account / UPI
+                <input className="input" value={editingStaff.bankAccount || ''} onChange={(e) => setEditingStaff({ ...editingStaff, bankAccount: e.target.value })} />
+              </label>
+              <label style={{ fontSize: 12, fontWeight: 700 }}>
+                Emergency Contact
+                <input className="input" value={editingStaff.emergencyContact || ''} onChange={(e) => setEditingStaff({ ...editingStaff, emergencyContact: e.target.value })} />
+              </label>
+              <label style={{ fontSize: 12, fontWeight: 700, gridColumn: '1 / -1' }}>
+                Address
+                <input className="input" value={editingStaff.address || ''} onChange={(e) => setEditingStaff({ ...editingStaff, address: e.target.value })} />
+              </label>
+            </div>
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-secondary" onClick={() => setEditingStaff(null)}>
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary">
+                Save Changes
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

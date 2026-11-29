@@ -197,9 +197,11 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
   }, [api]);
 
   const logout = useCallback(() => {
+    void api.logoutSession({ source: 'MOBILE' }).catch(() => {});
     setToken(null);
     setUser(null);
-  }, []);
+    setIsUnlocked(false);
+  }, [api]);
 
   return (
     <MobilePosContext.Provider
