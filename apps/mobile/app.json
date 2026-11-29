@@ -6,6 +6,9 @@
     "scheme": "amazonmodel",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
+    "android": {
+      "package": "com.bistropos.mobile"
+    },
     "web": {
       "bundler": "metro"
     },

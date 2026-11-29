@@ -24,7 +24,7 @@ import {
 import { PrintableReceipt } from '@/components/PrintableReceipt';
 import { usePosStore } from '@/lib/store';
 
-type AdminTab = 'setup' | 'menu' | 'tables' | 'kitchens' | 'payments' | 'coupons' | 'bill' | 'staff' | 'activity';
+type AdminTab = 'setup' | 'menu' | 'tables' | 'kitchens' | 'payments' | 'coupons' | 'bill' | 'staff' | 'activity' | 'mobile';
 
 function readImageAsDataUrl(file: File, maxDim = 512): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -56,7 +56,7 @@ function readImageAsDataUrl(file: File, maxDim = 512): Promise<string> {
 }
 
 export default function AdminPage() {
-  const { api, user } = usePosStore();
+  const { api, apiBase, user } = usePosStore();
   const [tab, setTab] = useState<AdminTab>('setup');
   const [wizardStep, setWizardStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [categories, setCategories] = useState<MenuCategory[]>([]);
@@ -82,6 +82,7 @@ export default function AdminPage() {
   const [newIngId, setNewIngId] = useState('');
   const [newIngQty, setNewIngQty] = useState('100');
   const [aiBusyId, setAiBusyId] = useState<string | null>(null);
+  const [mobileShareUrl, setMobileShareUrl] = useState('https://bistropos-mobile.onrender.com');
 
   // New Table form
   const [newTableNum, setNewTableNum] = useState('TB-1');
@@ -423,6 +424,7 @@ export default function AdminPage() {
         {tabBtn('bill', '🖨️ Bill Print Words & Details')}
         {tabBtn('staff', '👥 User Database & Payroll')}
         {tabBtn('activity', '📊 Staff Activity & Efficiency')}
+        {tabBtn('mobile', '📱 Mobile App & Export')}
       </div>
 
       {tab === 'setup' && billForm && (
@@ -2016,6 +2018,66 @@ export default function AdminPage() {
                 </div>
               ))
             )}
+          </div>
+        </div>
+      )}
+
+      {tab === 'mobile' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <h2 style={{ margin: 0, fontSize: 18 }}>📱 Staff Mobile App — Scan QR &amp; Launch</h2>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--amz-muted)' }}>
+              Share this QR code or link with waiters and kitchen staff so they can open the Mobile POS on their phone.
+            </p>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                className="input"
+                style={{ flex: 1, minWidth: 240 }}
+                value={mobileShareUrl}
+                onChange={(e) => setMobileShareUrl(e.target.value)}
+                placeholder="https://bistropos-mobile.onrender.com or APK link"
+              />
+              <a
+                href={mobileShareUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-primary"
+              >
+                🚀 Open Mobile App
+              </a>
+            </div>
+            {mobileShareUrl.trim() && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', paddingTop: 6 }}>
+                <img
+                  alt="Mobile App QR"
+                  width={160}
+                  height={160}
+                  style={{ borderRadius: 10, border: '1px solid var(--amz-border)', background: '#fff', padding: 6 }}
+                  src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(mobileShareUrl.trim())}`}
+                />
+                <div style={{ fontSize: 13, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <strong>Scan with Phone Camera</strong>
+                  <span style={{ color: 'var(--amz-muted)' }}>URL: {mobileShareUrl}</span>
+                  <span style={{ color: 'var(--amz-muted)' }}>Default Staff Lock PIN: <strong>1234</strong> · Pattern: <strong>1-2-3-6</strong></span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <h2 style={{ margin: 0, fontSize: 18 }}>📦 Export Android APK (`@amazon-model/mobile`)</h2>
+            <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
+              Configured with Android package <code>com.bistropos.mobile</code> in <code>apps/mobile/app.json</code> and <code>apps/mobile/eas.json</code> pointing to <code>{apiBase}</code>.
+            </div>
+            <pre style={{ background: '#131921', color: '#f8fafc', padding: 12, borderRadius: 8, fontSize: 12, overflowX: 'auto', margin: 0 }}>
+{`cd apps/mobile
+npm install -g eas-cli
+eas login
+eas build -p android --profile preview`}
+            </pre>
+            <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+              For static web export: <code>npm run export:web --workspace=@amazon-model/mobile</code> (outputs <code>apps/mobile/dist</code>).
+            </div>
           </div>
         </div>
       )}
