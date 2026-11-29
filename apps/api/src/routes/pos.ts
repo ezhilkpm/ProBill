@@ -1,0 +1,1025 @@
+import crypto from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { Router } from 'express';
+import type {
+  BillStatus,
+  DailyReport,
+  DiningTable,
+  KotStatus,
+  MenuCategory,
+  MenuItem,
+  OrderItem,
+  OrderType,
+  Payment,
+  PaymentMethod,
+  RestaurantOrder,
+  TableStatus,
+} from '@amazon-model/shared';
+import { optionalAuth, type AuthenticatedRequest } from '../auth.js';
+
+interface OrderRow {
+  id: string;
+  bill_number: string;
+  token_number: string | null;
+  table_id: string | null;
+  table_number: string | null;
+  order_type: OrderType;
+  status: BillStatus;
+  subtotal_cents: number;
+  tax_cents: number;
+  service_charge_cents: number;
+  packaging_charge_cents: number;
+  discount_cents: number;
+  coupon_code: string | null;
+  total_cents: number;
+  customer_name: string | null;
+  customer_phone: string | null;
+  customer_gstin: string | null;
+  cancel_reason: string | null;
+  staff_id: string | null;
+  staff_name: string | null;
+  idempotency_key: string | null;
+  created_at: string;
+  kot_sent_at: string | null;
+  preparing_at: string | null;
+  served_at: string | null;
+  billed_at: string | null;
+  paid_at: string | null;
+  delivered_at: string | null;
+  upi_alert_at?: string | null;
+}
+
+function hydrateOrder(db: DatabaseSync, orderId: string): RestaurantOrder | null {
+  const row = db
+    .prepare(
+      `SELECT o.*, t.table_number, s.name as staff_name
+       FROM orders o
+       LEFT JOIN dining_tables t ON t.id = o.table_id
+       LEFT JOIN staff_users s ON s.id = o.staff_id
+       WHERE o.id = ?`
+    )
+    .get(orderId) as OrderRow | undefined;
+  if (!row) return null;
+
+  const itemRows = db
+    .prepare(
+      `SELECT oi.*, COALESCE(NULLIF(oi.item_name_ta, ''), m.name_ta, '') as resolved_name_ta,
+              COALESCE(NULLIF(m.kitchen_station, ''), 'Main Kitchen') as kitchen_station
+       FROM order_items oi
+       LEFT JOIN menu_items m ON m.id = oi.menu_item_id
+       WHERE oi.order_id = ?`
+    )
+    .all(orderId) as {
+    id: string;
+    order_id: string;
+    menu_item_id: string;
+    item_name: string;
+    resolved_name_ta: string;
+    kitchen_station: string;
+    unit_price_cents: number;
+    tax_rate_bps: number;
+    quantity: number;
+    notes: string;
+    kot_sent: number;
+    kot_status: KotStatus;
+    preparing_at: string | null;
+    served_at: string | null;
+  }[];
+
+  const items: OrderItem[] = itemRows.map((i) => ({
+    id: i.id,
+    orderId: i.order_id,
+    menuItemId: i.menu_item_id,
+    itemName: i.item_name,
+    itemNameTa: i.resolved_name_ta || undefined,
+    kitchenStation: i.kitchen_station || 'Main Kitchen',
+    unitPriceCents: i.unit_price_cents,
+    taxRateBps: i.tax_rate_bps,
+    quantity: i.quantity,
+    notes: i.notes,
+    kotSent: Boolean(i.kot_sent),
+    kotStatus: i.kot_status,
+    preparingAt: i.preparing_at || null,
+    servedAt: i.served_at || null,
+  }));
+
+  const paymentRows = db.prepare('SELECT * FROM payments WHERE order_id = ? ORDER BY created_at ASC').all(orderId) as {
+    id: string;
+    order_id: string;
+    method: PaymentMethod;
+    amount_cents: number;
+    reference: string;
+    created_at: string;
+  }[];
+
+  const payments: Payment[] = paymentRows.map((p) => ({
+    id: p.id,
+    orderId: p.order_id,
+    method: p.method,
+    amountCents: p.amount_cents,
+    reference: p.reference,
+    createdAt: p.created_at,
+  }));
+
+  return {
+    id: row.id,
+    billNumber: row.bill_number,
+    tokenNumber: row.token_number || null,
+    tableId: row.table_id,
+    tableNumber: row.table_number,
+    orderType: row.order_type,
+    status: row.status,
+    subtotalCents: row.subtotal_cents,
+    taxCents: row.tax_cents,
+    serviceChargeCents: row.service_charge_cents || 0,
+    packagingChargeCents: row.packaging_charge_cents || 0,
+    discountCents: row.discount_cents,
+    couponCode: row.coupon_code,
+    totalCents: row.total_cents,
+    customerName: row.customer_name || null,
+    customerPhone: row.customer_phone || null,
+    customerGstin: row.customer_gstin || null,
+    cancelReason: row.cancel_reason || null,
+    staffId: row.staff_id,
+    staffName: row.staff_name,
+    idempotencyKey: row.idempotency_key,
+    createdAt: row.created_at,
+    kotSentAt: row.kot_sent_at || null,
+    preparingAt: row.preparing_at || null,
+    servedAt: row.served_at || null,
+    billedAt: row.billed_at || null,
+    paidAt: row.paid_at,
+    deliveredAt: row.delivered_at || null,
+    upiAlertAt: row.upi_alert_at || null,
+    items,
+    payments,
+  };
+}
+
+function recalculateOrderTotals(db: DatabaseSync, orderId: string): void {
+  const items = db
+    .prepare('SELECT unit_price_cents, tax_rate_bps, quantity FROM order_items WHERE order_id = ?')
+    .all(orderId) as { unit_price_cents: number; tax_rate_bps: number; quantity: number }[];
+
+  let subtotalCents = 0;
+  let taxCents = 0;
+  for (const item of items) {
+    const lineSub = item.unit_price_cents * item.quantity;
+    subtotalCents += lineSub;
+    taxCents += Math.round((lineSub * item.tax_rate_bps) / 10000);
+  }
+
+  const order = db.prepare('SELECT order_type, discount_cents, coupon_code FROM orders WHERE id = ?').get(orderId) as {
+    order_type: OrderType;
+    discount_cents: number;
+    coupon_code: string | null;
+  };
+
+  const bs = db
+    .prepare('SELECT service_charge_bps, takeaway_packaging_cents FROM bill_settings WHERE id = ?')
+    .get('default') as { service_charge_bps: number; takeaway_packaging_cents: number } | undefined;
+
+  const serviceChargeCents =
+    order.order_type === 'DINE_IN' && bs?.service_charge_bps
+      ? Math.round((subtotalCents * bs.service_charge_bps) / 10000)
+      : 0;
+  const packagingChargeCents =
+    order.order_type === 'TAKEAWAY' && subtotalCents > 0 && bs?.takeaway_packaging_cents
+      ? bs.takeaway_packaging_cents
+      : 0;
+
+  let discount = order.discount_cents;
+  if (order.coupon_code) {
+    const c = db
+      .prepare('SELECT discount_type, value FROM coupons WHERE code = ? AND is_enabled = 1')
+      .get(order.coupon_code) as { discount_type: 'PERCENT' | 'FLAT'; value: number } | undefined;
+    if (c) {
+      discount = c.discount_type === 'PERCENT' ? Math.round((subtotalCents * c.value) / 100) : c.value;
+    }
+  }
+
+  const grossPlusCharges = subtotalCents + taxCents + serviceChargeCents + packagingChargeCents;
+  discount = Math.min(discount, grossPlusCharges);
+  const totalCents = Math.max(0, grossPlusCharges - discount);
+
+  db.prepare(
+    `UPDATE orders
+     SET subtotal_cents = ?, tax_cents = ?, service_charge_cents = ?, packaging_charge_cents = ?,
+         discount_cents = ?, total_cents = ?
+     WHERE id = ?`
+  ).run(subtotalCents, taxCents, serviceChargeCents, packagingChargeCents, discount, totalCents, orderId);
+}
+
+export function createPosRouter(db: DatabaseSync): Router {
+  const router = Router();
+  router.use(optionalAuth);
+
+  router.get('/tables', (req, res) => {
+    const includeAll = req.query.all === '1';
+    const where = includeAll ? '' : 'WHERE t.is_active = 1';
+    const rows = db
+      .prepare(
+        `SELECT t.id, t.table_number as tableNumber, t.zone, t.capacity, t.status, t.is_active as isActive,
+                (SELECT o.id FROM orders o WHERE o.table_id = t.id AND o.status NOT IN ('PAID', 'CANCELLED') ORDER BY o.created_at DESC LIMIT 1) as activeOrderId
+         FROM dining_tables t
+         ${where}
+         ORDER BY t.table_number ASC`
+      )
+      .all() as (Omit<DiningTable, 'isActive'> & { isActive: number })[];
+    res.json({
+      tables: rows.map((t) => ({ ...t, isActive: Boolean(t.isActive) })),
+    });
+  });
+
+  router.get('/menu', (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const category = typeof req.query.category === 'string' ? req.query.category.trim() : '';
+
+    const categories = db
+      .prepare('SELECT id, name, slug, sort_order as sortOrder FROM menu_categories ORDER BY sort_order ASC')
+      .all() as unknown as MenuCategory[];
+
+    const conditions: string[] = [];
+    const params: string[] = [];
+    if (q) {
+      conditions.push('(m.name LIKE ? OR m.description LIKE ?)');
+      params.push(`%${q}%`, `%${q}%`);
+    }
+    if (category) {
+      conditions.push('c.slug = ?');
+      params.push(category);
+    }
+
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const rows = db
+      .prepare(
+        `SELECT m.*, c.name as category_name, c.slug as category_slug
+         FROM menu_items m
+         JOIN menu_categories c ON c.id = m.category_id
+         ${where}
+         ORDER BY c.sort_order ASC, m.name ASC`
+      )
+      .all(...params) as {
+      id: string;
+      category_id: string;
+      category_name: string;
+      category_slug: string;
+      name: string;
+      name_ta: string;
+      kitchen_station: string;
+      description: string;
+      image_url: string;
+      price_cents: number;
+      tax_rate_bps: number;
+      is_veg: number;
+      is_available: number;
+      modifiers_json: string;
+    }[];
+
+    const items: MenuItem[] = rows.map((r) => ({
+      id: r.id,
+      categoryId: r.category_id,
+      categoryName: r.category_name,
+      categorySlug: r.category_slug,
+      name: r.name,
+      nameTa: r.name_ta || undefined,
+      kitchenStation: r.kitchen_station || 'Main Kitchen',
+      description: r.description,
+      imageUrl: r.image_url,
+      priceCents: r.price_cents,
+      taxRateBps: r.tax_rate_bps,
+      isVeg: Boolean(r.is_veg),
+      isAvailable: Boolean(r.is_available),
+      modifiers: JSON.parse(r.modifiers_json) as string[],
+    }));
+
+    res.json({ categories, items });
+  });
+
+  router.patch('/menu/:id/availability', (req, res) => {
+    const { isAvailable } = req.body as { isAvailable?: boolean };
+    const id = String(req.params.id);
+    const result = db
+      .prepare('UPDATE menu_items SET is_available = ? WHERE id = ?')
+      .run(isAvailable ? 1 : 0, id);
+    if (result.changes === 0) {
+      res.status(404).json({ error: 'Menu item not found' });
+      return;
+    }
+    const row = db
+      .prepare(
+        `SELECT m.*, c.name as category_name, c.slug as category_slug
+         FROM menu_items m JOIN menu_categories c ON c.id = m.category_id WHERE m.id = ?`
+      )
+      .get(id) as {
+      id: string;
+      category_id: string;
+      category_name: string;
+      category_slug: string;
+      name: string;
+      description: string;
+      image_url: string;
+      price_cents: number;
+      tax_rate_bps: number;
+      is_veg: number;
+      is_available: number;
+      modifiers_json: string;
+    };
+    res.json({
+      item: {
+        id: row.id,
+        categoryId: row.category_id,
+        categoryName: row.category_name,
+        categorySlug: row.category_slug,
+        name: row.name,
+        description: row.description,
+        imageUrl: row.image_url,
+        priceCents: row.price_cents,
+        taxRateBps: row.tax_rate_bps,
+        isVeg: Boolean(row.is_veg),
+        isAvailable: Boolean(row.is_available),
+        modifiers: JSON.parse(row.modifiers_json) as string[],
+      },
+    });
+  });
+
+  router.get('/orders', (req, res) => {
+    const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
+    const rows = status
+      ? (db
+          .prepare('SELECT id FROM orders WHERE status = ? ORDER BY created_at DESC')
+          .all(status) as { id: string }[])
+      : (db.prepare('SELECT id FROM orders ORDER BY created_at DESC LIMIT 50').all() as { id: string }[]);
+
+    const orders = rows.map((r) => hydrateOrder(db, r.id)).filter(Boolean) as RestaurantOrder[];
+    res.json({ orders });
+  });
+
+  router.get('/orders/:id', (req, res) => {
+    const order = hydrateOrder(db, String(req.params.id));
+    if (!order) {
+      res.status(404).json({ error: 'Order not found' });
+      return;
+    }
+    res.json({ order });
+  });
+
+  router.post('/orders', (req: AuthenticatedRequest, res) => {
+    const { tableId, orderType } = req.body as { tableId?: string | null; orderType?: OrderType };
+    const type: OrderType = orderType || (tableId ? 'DINE_IN' : 'TAKEAWAY');
+
+    if (type === 'DINE_IN' && !tableId) {
+      res.status(400).json({ error: 'tableId is required for DINE_IN orders' });
+      return;
+    }
+
+    if (tableId) {
+      const existingActive = db
+        .prepare("SELECT id FROM orders WHERE table_id = ? AND status NOT IN ('PAID', 'CANCELLED')")
+        .get(tableId) as { id: string } | undefined;
+      if (existingActive) {
+        res.status(200).json({ order: hydrateOrder(db, existingActive.id) });
+        return;
+      }
+      db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run('OCCUPIED' satisfies TableStatus, tableId);
+    }
+
+    const id = `ord_${crypto.randomUUID()}`;
+    const countRow = db.prepare('SELECT COUNT(*) as c FROM orders').get() as { c: number };
+    const billNumber = `INV-${String(1001 + countRow.c)}`;
+    let tokenNumber: string | null = null;
+    if (type === 'TAKEAWAY') {
+      const tkRow = db
+        .prepare("SELECT COUNT(*) as c FROM orders WHERE order_type = 'TAKEAWAY'")
+        .get() as { c: number };
+      tokenNumber = `TK-${String(tkRow.c + 1).padStart(2, '0')}`;
+    }
+    const now = new Date().toISOString();
+
+    db.prepare(
+      `INSERT INTO orders (id, bill_number, token_number, table_id, order_type, status, staff_id, created_at)
+       VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?)`
+    ).run(id, billNumber, tokenNumber, tableId || null, type, req.user?.sub || null, now);
+
+    res.status(201).json({ order: hydrateOrder(db, id) });
+  });
+
+  router.post('/orders/:id/items', (req, res) => {
+    const orderId = String(req.params.id);
+    const { menuItemId, quantity, notes } = req.body as {
+      menuItemId?: string;
+      quantity?: number;
+      notes?: string;
+    };
+    const qty = Math.max(1, Math.round(Number(quantity || 1)));
+
+    const order = db.prepare('SELECT id, status FROM orders WHERE id = ?').get(orderId) as
+      | { id: string; status: BillStatus }
+      | undefined;
+    if (!order) {
+      res.status(404).json({ error: 'Order not found' });
+      return;
+    }
+    if (order.status === 'PAID' || order.status === 'CANCELLED') {
+      res.status(400).json({ error: 'Cannot modify a closed order' });
+      return;
+    }
+
+    const menuItem = db
+      .prepare('SELECT id, name, name_ta, price_cents, tax_rate_bps, is_available FROM menu_items WHERE id = ?')
+      .get(menuItemId || '') as
+      | { id: string; name: string; name_ta: string; price_cents: number; tax_rate_bps: number; is_available: number }
+      | undefined;
+
+    if (!menuItem) {
+      res.status(404).json({ error: 'Menu item not found' });
+      return;
+    }
+    if (!menuItem.is_available) {
+      res.status(400).json({ error: `${menuItem.name} is currently unavailable (86'd)` });
+      return;
+    }
+
+    const noteText = (notes || '').trim();
+    const existingItem = db
+      .prepare(
+        'SELECT id, quantity FROM order_items WHERE order_id = ? AND menu_item_id = ? AND notes = ? AND kot_sent = 0'
+      )
+      .get(orderId, menuItem.id, noteText) as { id: string; quantity: number } | undefined;
+
+    if (existingItem) {
+      db.prepare('UPDATE order_items SET quantity = ? WHERE id = ?').run(existingItem.quantity + qty, existingItem.id);
+    } else {
+      db.prepare(
+        `INSERT INTO order_items (id, order_id, menu_item_id, item_name, item_name_ta, unit_price_cents, tax_rate_bps, quantity, notes, kot_sent, kot_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'NEW')`
+      ).run(
+        `oi_${crypto.randomUUID()}`,
+        orderId,
+        menuItem.id,
+        menuItem.name,
+        menuItem.name_ta || '',
+        menuItem.price_cents,
+        menuItem.tax_rate_bps,
+        qty,
+        noteText
+      );
+    }
+
+    recalculateOrderTotals(db, orderId);
+    res.status(201).json({ order: hydrateOrder(db, orderId) });
+  });
+
+  router.patch('/orders/:id/items/:itemId', (req, res) => {
+    const orderId = String(req.params.id);
+    const itemId = String(req.params.itemId);
+    const qty = Math.round(Number((req.body as { quantity?: number }).quantity));
+
+    if (Number.isNaN(qty) || qty < 0) {
+      res.status(400).json({ error: 'Valid quantity required' });
+      return;
+    }
+
+    if (qty === 0) {
+      db.prepare('DELETE FROM order_items WHERE id = ? AND order_id = ?').run(itemId, orderId);
+    } else {
+      db.prepare('UPDATE order_items SET quantity = ? WHERE id = ? AND order_id = ?').run(qty, itemId, orderId);
+    }
+
+    recalculateOrderTotals(db, orderId);
+    res.json({ order: hydrateOrder(db, orderId) });
+  });
+
+  router.patch('/orders/:id/discount', (req, res) => {
+    const orderId = String(req.params.id);
+    const { couponCode, discountCents } = req.body as { couponCode?: string; discountCents?: number };
+
+    if (couponCode !== undefined) {
+      const code = couponCode.trim().toUpperCase();
+      if (code === '') {
+        db.prepare('UPDATE orders SET coupon_code = NULL, discount_cents = 0 WHERE id = ?').run(orderId);
+      } else {
+        const coupon = db
+          .prepare('SELECT id FROM coupons WHERE code = ? AND is_enabled = 1')
+          .get(code) as { id: string } | undefined;
+        if (!coupon) {
+          res.status(400).json({ error: `Coupon "${code}" is invalid or disabled by admin.` });
+          return;
+        }
+        db.prepare('UPDATE orders SET coupon_code = ? WHERE id = ?').run(code, orderId);
+      }
+    } else {
+      const cents = Math.max(0, Math.round(Number(discountCents || 0)));
+      db.prepare('UPDATE orders SET coupon_code = NULL, discount_cents = ? WHERE id = ?').run(cents, orderId);
+    }
+
+    recalculateOrderTotals(db, orderId);
+    res.json({ order: hydrateOrder(db, orderId) });
+  });
+
+  router.post('/orders/:id/kot', (req, res) => {
+    const orderId = String(req.params.id);
+    const ord = db.prepare('SELECT order_type FROM orders WHERE id = ?').get(orderId) as
+      | { order_type: OrderType }
+      | undefined;
+    const resUpdate = db
+      .prepare('UPDATE order_items SET kot_sent = 1, kot_status = ? WHERE order_id = ? AND kot_sent = 0')
+      .run('NEW' satisfies KotStatus, orderId);
+
+    if (resUpdate.changes > 0) {
+      const now = new Date().toISOString();
+      if (ord?.order_type === 'TAKEAWAY') {
+        db.prepare(
+          `UPDATE orders
+           SET status = CASE WHEN status = 'PAID' THEN 'PAID' ELSE 'KOT_SENT' END,
+               kot_sent_at = ?,
+               billed_at = COALESCE(billed_at, ?),
+               preparing_at = NULL,
+               served_at = NULL
+           WHERE id = ?`
+        ).run(now, now, orderId);
+      } else {
+        db.prepare(
+          `UPDATE orders
+           SET status = 'KOT_SENT',
+               kot_sent_at = ?,
+               preparing_at = NULL,
+               served_at = NULL
+           WHERE id = ? AND status IN ('OPEN', 'SERVED', 'READY', 'PREPARING')`
+        ).run(now, orderId);
+      }
+    }
+
+    res.json({ order: hydrateOrder(db, orderId), firedCount: Number(resUpdate.changes) });
+  });
+
+  router.patch('/orders/:id/kot-status', (req, res) => {
+    const orderId = String(req.params.id);
+    const { kotStatus } = req.body as { kotStatus?: KotStatus };
+    if (!kotStatus || !['NEW', 'PREPARING', 'READY', 'SERVED'].includes(kotStatus)) {
+      res.status(400).json({ error: 'Invalid kotStatus' });
+      return;
+    }
+
+    const cur = db.prepare('SELECT status FROM orders WHERE id = ?').get(orderId) as
+      | { status: BillStatus }
+      | undefined;
+    if (!cur) {
+      res.status(404).json({ error: 'Order not found' });
+      return;
+    }
+
+    // Strict forward-only KDS transitions: KOT_SENT -> PREPARING -> READY -> SERVED
+    if (cur.status === 'SERVED' || cur.status === 'BILLED' || cur.status === 'PAID') {
+      res.status(400).json({ error: 'Order is already SERVED/completed and cannot be moved back in KDS' });
+      return;
+    }
+
+    const validNext: Record<string, KotStatus> = {
+      KOT_SENT: 'PREPARING',
+      PREPARING: 'READY',
+      READY: 'SERVED',
+    };
+    const expected = validNext[cur.status];
+    if (expected && kotStatus !== expected) {
+      res.status(400).json({
+        error: `Invalid KDS step: from ${cur.status}, next step must be ${expected}`,
+      });
+      return;
+    }
+
+    const ordCheck = db.prepare('SELECT order_type, paid_at FROM orders WHERE id = ?').get(orderId) as
+      | { order_type: OrderType; paid_at: string | null }
+      | undefined;
+    if (ordCheck?.order_type === 'TAKEAWAY' && kotStatus === 'SERVED' && !ordCheck.paid_at) {
+      res.status(400).json({ error: 'Takeaway order must be PAID at Biller before marking SERVED!' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    db.prepare(
+      "UPDATE order_items SET kot_status = ? WHERE order_id = ? AND kot_sent = 1 AND kot_status != 'SERVED'"
+    ).run(kotStatus, orderId);
+
+    if (kotStatus === 'PREPARING') {
+      db.prepare(
+        "UPDATE orders SET status = 'PREPARING', preparing_at = COALESCE(preparing_at, ?) WHERE id = ?"
+      ).run(now, orderId);
+    } else if (kotStatus === 'READY') {
+      db.prepare("UPDATE orders SET status = 'READY' WHERE id = ?").run(orderId);
+    } else if (kotStatus === 'SERVED') {
+      db.prepare(
+        "UPDATE orders SET status = 'SERVED', served_at = COALESCE(served_at, ?) WHERE id = ?"
+      ).run(now, orderId);
+    }
+
+    res.json({ order: hydrateOrder(db, orderId) });
+  });
+
+  router.patch('/orders/:id/items/:itemId/kot-status', (req, res) => {
+    const orderId = String(req.params.id);
+    const itemId = String(req.params.itemId);
+    const { kotStatus } = req.body as { kotStatus?: KotStatus };
+    if (!kotStatus || !['PREPARING', 'READY', 'SERVED'].includes(kotStatus)) {
+      res.status(400).json({ error: 'Invalid kotStatus (must be PREPARING, READY, or SERVED)' });
+      return;
+    }
+
+    const item = db
+      .prepare('SELECT id, kot_status, kot_sent FROM order_items WHERE id = ? AND order_id = ?')
+      .get(itemId, orderId) as { id: string; kot_status: KotStatus; kot_sent: number } | undefined;
+
+    if (!item || !item.kot_sent) {
+      res.status(404).json({ error: 'Sent kitchen item not found' });
+      return;
+    }
+
+    if (item.kot_status === 'SERVED') {
+      res.status(400).json({ error: 'Dish is already SERVED and locked in KDS' });
+      return;
+    }
+
+    const validNext: Record<string, KotStatus> = {
+      NEW: 'PREPARING',
+      PREPARING: 'READY',
+      READY: 'SERVED',
+    };
+    if (kotStatus !== validNext[item.kot_status]) {
+      res.status(400).json({
+        error: `Invalid step: from ${item.kot_status}, next step must be ${validNext[item.kot_status]}`,
+      });
+      return;
+    }
+
+    const ordCheck = db.prepare('SELECT order_type, paid_at FROM orders WHERE id = ?').get(orderId) as
+      | { order_type: OrderType; paid_at: string | null }
+      | undefined;
+    if (ordCheck?.order_type === 'TAKEAWAY' && kotStatus === 'SERVED' && !ordCheck.paid_at) {
+      res.status(400).json({ error: 'Takeaway order must be PAID at Biller before marking SERVED!' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    if (kotStatus === 'PREPARING') {
+      db.prepare('UPDATE order_items SET kot_status = ?, preparing_at = COALESCE(preparing_at, ?) WHERE id = ?').run(
+        kotStatus,
+        now,
+        itemId
+      );
+    } else if (kotStatus === 'SERVED') {
+      db.prepare('UPDATE order_items SET kot_status = ?, served_at = COALESCE(served_at, ?) WHERE id = ?').run(
+        kotStatus,
+        now,
+        itemId
+      );
+    } else {
+      db.prepare('UPDATE order_items SET kot_status = ? WHERE id = ?').run(kotStatus, itemId);
+    }
+
+    // Sync parent order status from all sent items
+    const allSent = db
+      .prepare('SELECT kot_status FROM order_items WHERE order_id = ? AND kot_sent = 1')
+      .all(orderId) as { kot_status: KotStatus }[];
+
+    if (allSent.length > 0) {
+      const allServed = allSent.every((i) => i.kot_status === 'SERVED');
+      const anyReady = allSent.some((i) => i.kot_status === 'READY');
+      const anyPreparing = allSent.some((i) => i.kot_status === 'PREPARING');
+
+      if (allServed) {
+        db.prepare(
+          "UPDATE orders SET status = 'SERVED', served_at = COALESCE(served_at, ?) WHERE id = ? AND status NOT IN ('BILLED', 'PAID')"
+        ).run(now, orderId);
+      } else if (anyPreparing) {
+        db.prepare(
+          "UPDATE orders SET status = 'PREPARING', preparing_at = COALESCE(preparing_at, ?) WHERE id = ? AND status NOT IN ('BILLED', 'PAID')"
+        ).run(now, orderId);
+      } else if (anyReady) {
+        db.prepare(
+          "UPDATE orders SET status = 'READY' WHERE id = ? AND status NOT IN ('BILLED', 'PAID')"
+        ).run(orderId);
+      }
+    }
+
+    res.json({ order: hydrateOrder(db, orderId) });
+  });
+
+  router.post('/orders/:id/send-to-biller', (req, res) => {
+    const orderId = String(req.params.id);
+    const existing = db.prepare('SELECT id, table_id, status FROM orders WHERE id = ?').get(orderId) as
+      | { id: string; table_id: string | null; status: BillStatus }
+      | undefined;
+
+    if (!existing) {
+      res.status(404).json({ error: 'Order not found' });
+      return;
+    }
+    if (existing.status === 'PAID') {
+      res.status(400).json({ error: 'Order is already paid' });
+      return;
+    }
+
+    db.prepare('UPDATE orders SET status = ?, billed_at = COALESCE(billed_at, ?) WHERE id = ?').run(
+      'BILLED' satisfies BillStatus,
+      new Date().toISOString(),
+      orderId
+    );
+    if (existing.table_id) {
+      db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run(
+        'BILLED' satisfies TableStatus,
+        existing.table_id
+      );
+    }
+
+    res.json({ order: hydrateOrder(db, orderId) });
+  });
+
+  router.post('/orders/:id/deliver', (req, res) => {
+    const orderId = String(req.params.id);
+    const order = db.prepare('SELECT id, paid_at FROM orders WHERE id = ?').get(orderId) as
+      | { id: string; paid_at: string | null }
+      | undefined;
+    if (!order) {
+      res.status(404).json({ error: 'Order not found' });
+      return;
+    }
+    if (!order.paid_at) {
+      res.status(400).json({ error: 'Order must be paid before delivery counter handover' });
+      return;
+    }
+    db.prepare('UPDATE orders SET delivered_at = COALESCE(delivered_at, ?) WHERE id = ?').run(
+      new Date().toISOString(),
+      orderId
+    );
+    res.json({ order: hydrateOrder(db, orderId) });
+  });
+
+  router.post('/orders/:id/transfer', (req, res) => {
+    const orderId = String(req.params.id);
+    const { targetTableId } = req.body as { targetTableId?: string };
+    if (!targetTableId) {
+      res.status(400).json({ error: 'targetTableId is required' });
+      return;
+    }
+
+    const order = db.prepare('SELECT id, table_id, status FROM orders WHERE id = ?').get(orderId) as
+      | { id: string; table_id: string | null; status: BillStatus }
+      | undefined;
+    if (!order || order.status === 'PAID' || order.status === 'CANCELLED') {
+      res.status(400).json({ error: 'Active order not found' });
+      return;
+    }
+
+    const target = db.prepare('SELECT id, status FROM dining_tables WHERE id = ? AND is_active = 1').get(targetTableId) as
+      | { id: string; status: TableStatus }
+      | undefined;
+    if (!target || target.status !== 'AVAILABLE') {
+      res.status(400).json({ error: 'Target table must be available' });
+      return;
+    }
+
+    if (order.table_id) {
+      db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run('AVAILABLE' satisfies TableStatus, order.table_id);
+    }
+    const nextTableStatus: TableStatus = order.status === 'BILLED' ? 'BILLED' : 'OCCUPIED';
+    db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run(nextTableStatus, targetTableId);
+    db.prepare('UPDATE orders SET table_id = ?, order_type = ? WHERE id = ?').run(targetTableId, 'DINE_IN', orderId);
+
+    res.json({ order: hydrateOrder(db, orderId) });
+  });
+
+  router.post('/orders/:id/cancel', (req, res) => {
+    const orderId = String(req.params.id);
+    const { reason } = req.body as { reason?: string };
+    const order = db.prepare('SELECT id, table_id, status FROM orders WHERE id = ?').get(orderId) as
+      | { id: string; table_id: string | null; status: BillStatus }
+      | undefined;
+    if (!order || order.status === 'PAID') {
+      res.status(400).json({ error: 'Cannot cancel a paid or missing order' });
+      return;
+    }
+
+    db.prepare('UPDATE orders SET status = ?, cancel_reason = ? WHERE id = ?').run(
+      'CANCELLED' satisfies BillStatus,
+      (reason || 'Cancelled by staff').trim(),
+      orderId
+    );
+    if (order.table_id) {
+      db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run('AVAILABLE' satisfies TableStatus, order.table_id);
+    }
+    res.json({ order: hydrateOrder(db, orderId) });
+  });
+
+  router.patch('/orders/:id/customer', (req, res) => {
+    const orderId = String(req.params.id);
+    const { customerName, customerPhone, customerGstin } = req.body as {
+      customerName?: string;
+      customerPhone?: string;
+      customerGstin?: string;
+    };
+    db.prepare('UPDATE orders SET customer_name = ?, customer_phone = ?, customer_gstin = ? WHERE id = ?').run(
+      customerName?.trim() || null,
+      customerPhone?.trim() || null,
+      customerGstin?.trim().toUpperCase() || null,
+      orderId
+    );
+    res.json({ order: hydrateOrder(db, orderId) });
+  });
+
+  router.post('/orders/:id/upi-alert', (req, res) => {
+    const orderId = String(req.params.id);
+    const existing = db.prepare('SELECT id, status FROM orders WHERE id = ?').get(orderId) as
+      | { id: string; status: BillStatus }
+      | undefined;
+    if (!existing || existing.status === 'PAID' || existing.status === 'CANCELLED') {
+      res.status(400).json({ error: 'Order not active for UPI payment alert' });
+      return;
+    }
+    const now = new Date().toISOString();
+    db.prepare('UPDATE orders SET upi_alert_at = ? WHERE id = ?').run(now, orderId);
+    res.json({ order: hydrateOrder(db, orderId) });
+  });
+
+  router.post('/orders/:id/settle', (req, res) => {
+    const orderId = String(req.params.id);
+    const { idempotencyKey, payments } = req.body as {
+      idempotencyKey?: string;
+      payments?: Array<{ method: PaymentMethod; amountCents: number; reference?: string }>;
+    };
+
+    if (!idempotencyKey?.trim() || !payments || payments.length === 0) {
+      res.status(400).json({ error: 'idempotencyKey and at least one payment are required' });
+      return;
+    }
+
+    const existing = db
+      .prepare('SELECT id, status, idempotency_key, table_id, total_cents FROM orders WHERE id = ?')
+      .get(orderId) as
+      | { id: string; status: BillStatus; idempotency_key: string | null; table_id: string | null; total_cents: number }
+      | undefined;
+
+    if (!existing) {
+      res.status(404).json({ error: 'Order not found' });
+      return;
+    }
+
+    if (existing.status === 'PAID' && existing.idempotency_key === idempotencyKey.trim()) {
+      res.status(200).json({ order: hydrateOrder(db, orderId) });
+      return;
+    }
+
+    if (existing.status === 'PAID') {
+      res.status(400).json({ error: 'Order is already paid' });
+      return;
+    }
+
+    const paidSum = payments.reduce((sum, p) => sum + Math.round(p.amountCents), 0);
+    if (paidSum < existing.total_cents) {
+      res.status(400).json({ error: 'Payment total is less than bill total' });
+      return;
+    }
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const now = new Date().toISOString();
+      const insertPay = db.prepare(
+        `INSERT INTO payments (id, order_id, method, amount_cents, reference, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      );
+      for (const p of payments) {
+        insertPay.run(
+          `pay_${crypto.randomUUID()}`,
+          orderId,
+          p.method,
+          Math.round(p.amountCents),
+          p.reference || `${p.method}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
+          now
+        );
+      }
+
+      db.prepare('UPDATE orders SET status = ?, idempotency_key = ?, paid_at = ? WHERE id = ?').run(
+        'PAID' satisfies BillStatus,
+        idempotencyKey.trim(),
+        now,
+        orderId
+      );
+
+      if (existing.table_id) {
+        db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run(
+          'AVAILABLE' satisfies TableStatus,
+          existing.table_id
+        );
+      }
+
+      db.exec('COMMIT');
+      res.status(200).json({ order: hydrateOrder(db, orderId) });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Settlement failed' });
+    }
+  });
+
+  router.get('/reports/daily', (req, res) => {
+    const range = typeof req.query.range === 'string' ? req.query.range : 'today';
+    const customFrom = typeof req.query.from === 'string' ? req.query.from : '';
+    const customTo = typeof req.query.to === 'string' ? req.query.to : '';
+
+    const now = new Date();
+    const toYmd = (d: Date) => d.toISOString().slice(0, 10);
+    let fromDate = toYmd(now);
+    let toDate = toYmd(now);
+    let rangeLabel = 'Today';
+
+    if (range === 'custom' && customFrom && customTo) {
+      fromDate = customFrom;
+      toDate = customTo;
+      rangeLabel = `${fromDate} to ${toDate}`;
+    } else if (range === '7d') {
+      const d = new Date(now);
+      d.setDate(d.getDate() - 6);
+      fromDate = toYmd(d);
+      rangeLabel = 'Last 7 Days (Weekly)';
+    } else if (range === '30d') {
+      const d = new Date(now);
+      d.setDate(d.getDate() - 29);
+      fromDate = toYmd(d);
+      rangeLabel = 'Last 30 Days (Monthly)';
+    } else if (range === '3m') {
+      const d = new Date(now);
+      d.setMonth(d.getMonth() - 3);
+      fromDate = toYmd(d);
+      rangeLabel = 'Last 3 Months';
+    } else if (range === '6m') {
+      const d = new Date(now);
+      d.setMonth(d.getMonth() - 6);
+      fromDate = toYmd(d);
+      rangeLabel = 'Last 6 Months';
+    }
+
+    const startIso = `${fromDate}T00:00:00.000Z`;
+    const endIso = `${toDate}T23:59:59.999Z`;
+
+    const stats = db
+      .prepare(
+        `SELECT COUNT(*) as paidCount,
+                COALESCE(SUM(subtotal_cents), 0) as gross,
+                COALESCE(SUM(tax_cents), 0) as tax,
+                COALESCE(SUM(discount_cents), 0) as discount,
+                COALESCE(SUM(total_cents), 0) as net
+         FROM orders
+         WHERE status = 'PAID' AND COALESCE(paid_at, created_at) BETWEEN ? AND ?`
+      )
+      .get(startIso, endIso) as { paidCount: number; gross: number; tax: number; discount: number; net: number };
+
+    const openRow = db
+      .prepare("SELECT COUNT(*) as openCount FROM orders WHERE status NOT IN ('PAID', 'CANCELLED')")
+      .get() as { openCount: number };
+
+    const payRows = db
+      .prepare(
+        `SELECT p.method, COALESCE(SUM(p.amount_cents), 0) as total
+         FROM payments p
+         JOIN orders o ON o.id = p.order_id
+         WHERE o.status = 'PAID' AND COALESCE(o.paid_at, o.created_at) BETWEEN ? AND ?
+         GROUP BY p.method`
+      )
+      .all(startIso, endIso) as { method: PaymentMethod; total: number }[];
+
+    const byPaymentMethod: Record<PaymentMethod, number> = { CASH: 0, CARD: 0, UPI: 0, ONLINE: 0 };
+    for (const r of payRows) {
+      byPaymentMethod[r.method] = r.total;
+    }
+
+    const topItems = db
+      .prepare(
+        `SELECT oi.item_name as itemName, SUM(oi.quantity) as quantity,
+                SUM(oi.unit_price_cents * oi.quantity) as revenueCents
+         FROM order_items oi
+         JOIN orders o ON o.id = oi.order_id
+         WHERE o.status = 'PAID' AND COALESCE(o.paid_at, o.created_at) BETWEEN ? AND ?
+         GROUP BY oi.item_name
+         ORDER BY quantity DESC
+         LIMIT 5`
+      )
+      .all(startIso, endIso) as unknown as DailyReport['topItems'];
+
+    const report: DailyReport = {
+      date: toYmd(now),
+      fromDate,
+      toDate,
+      rangeLabel,
+      paidBillsCount: stats.paidCount,
+      openOrdersCount: openRow.openCount,
+      grossSalesCents: stats.gross,
+      taxCollectedCents: stats.tax,
+      discountGivenCents: stats.discount,
+      netRevenueCents: stats.net,
+      byPaymentMethod,
+      topItems,
+    };
+
+    res.json({ report });
+  });
+
+  return router;
+}

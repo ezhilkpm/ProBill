@@ -1,0 +1,1230 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  formatCurrency,
+  type AdminConfig,
+  type BillSettings,
+  type Coupon,
+  type DiningTable,
+  type MenuCategory,
+  type MenuItem,
+  type PaymentOption,
+  type PrintLanguage,
+  type RestaurantOrder,
+  type StaffPayrollRecord,
+  type StaffRole,
+  type StaffUser,
+} from '@amazon-model/shared';
+import { PrintableReceipt } from '@/components/PrintableReceipt';
+import { usePosStore } from '@/lib/store';
+
+type AdminTab = 'setup' | 'menu' | 'tables' | 'payments' | 'coupons' | 'bill' | 'staff';
+
+export default function AdminPage() {
+  const { api, user } = usePosStore();
+  const [tab, setTab] = useState<AdminTab>('setup');
+  const [wizardStep, setWizardStep] = useState<1 | 2 | 3 | 4 | 5>(1);
+  const [categories, setCategories] = useState<MenuCategory[]>([]);
+  const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
+  const [tables, setTables] = useState<DiningTable[]>([]);
+  const [orders, setOrders] = useState<RestaurantOrder[]>([]);
+  const [manualPrintOrder, setManualPrintOrder] = useState<RestaurantOrder | null>(null);
+  const [config, setConfig] = useState<AdminConfig | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  // New Menu Item form
+  const [newItemName, setNewItemName] = useState('');
+  const [newItemNameTa, setNewItemNameTa] = useState('');
+  const [newItemStation, setNewItemStation] = useState('Main Kitchen');
+  const [newItemCat, setNewItemCat] = useState('mcat_starters');
+  const [newItemPrice, setNewItemPrice] = useState('250');
+  const [newItemImg, setNewItemImg] = useState('');
+  const [newItemVeg, setNewItemVeg] = useState(true);
+
+  // New Table form
+  const [newTableNum, setNewTableNum] = useState('');
+  const [newTableZone, setNewTableZone] = useState('Main Hall');
+  const [newTableCap, setNewTableCap] = useState('4');
+
+  // New Coupon form
+  const [newCouponCode, setNewCouponCode] = useState('');
+  const [newCouponType, setNewCouponType] = useState<'PERCENT' | 'FLAT'>('PERCENT');
+  const [newCouponVal, setNewCouponVal] = useState('10');
+
+  // Bill Settings form
+  const [billForm, setBillForm] = useState<BillSettings | null>(null);
+
+  // Staff / User Database & Payroll
+  const [staffList, setStaffList] = useState<StaffUser[]>([]);
+  const [payrollList, setPayrollList] = useState<StaffPayrollRecord[]>([]);
+  const [stfName, setStfName] = useState('');
+  const [stfEmail, setStfEmail] = useState('');
+  const [stfPassword, setStfPassword] = useState('Demo1234!');
+  const [stfRole, setStfRole] = useState<StaffRole>('WAITER');
+  const [stfPhone, setStfPhone] = useState('');
+  const [stfAadhar, setStfAadhar] = useState('');
+  const [stfAddress, setStfAddress] = useState('');
+  const [stfEmergency, setStfEmergency] = useState('');
+  const [stfJoiningDate, setStfJoiningDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [stfSalary, setStfSalary] = useState('18000');
+  const [stfBank, setStfBank] = useState('');
+  const [stfError, setStfError] = useState<string | null>(null);
+
+  const [payStaffId, setPayStaffId] = useState('');
+  const [payMonth, setPayMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [payDays, setPayDays] = useState('30');
+  const [payBonus, setPayBonus] = useState('0');
+  const [payDeduct, setPayDeduct] = useState('0');
+  const [payMode, setPayMode] = useState<'UPI' | 'BANK' | 'CASH'>('UPI');
+  const [payNotes, setPayNotes] = useState('');
+
+  const loadAll = useCallback(async () => {
+    const [mRes, tRes, cRes, sRes, pRes, oRes] = await Promise.all([
+      api.getMenu({ includeUnavailable: true }),
+      api.getTables(true),
+      api.getConfig(),
+      api.getStaff(),
+      api.getPayroll(),
+      api.getOrders(),
+    ]);
+    setCategories(mRes.categories);
+    setMenuItems(mRes.items);
+    setTables(tRes.tables);
+    setConfig(cRes);
+    setBillForm(cRes.billSettings);
+    setStaffList(sRes.staff);
+    setPayrollList(pRes.payroll);
+    setOrders(oRes.orders);
+    if (!payStaffId && sRes.staff.length > 0) {
+      setPayStaffId(sRes.staff[0].id);
+    }
+  }, [api, payStaffId]);
+
+  useEffect(() => {
+    void loadAll();
+    const timer = setInterval(() => {
+      api
+        .getOrders()
+        .then((res) => setOrders(res.orders))
+        .catch(() => {});
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [api, loadAll]);
+
+  const notify = (text: string) => {
+    setMsg(text);
+    setTimeout(() => setMsg(null), 3000);
+  };
+
+  // Menu actions
+  const handleAddMenu = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newItemName.trim()) return;
+    await api.createMenuItem({
+      categoryId: newItemCat,
+      name: newItemName,
+      nameTa: newItemNameTa,
+      kitchenStation: newItemStation,
+      description: '',
+      imageUrl: newItemImg,
+      priceCents: Math.round(Number(newItemPrice || 0) * 100),
+      taxRateBps: 500,
+      isVeg: newItemVeg,
+    });
+    setNewItemName('');
+    setNewItemNameTa('');
+    setNewItemImg('');
+    await loadAll();
+    notify('Menu item added!');
+  };
+
+  const handleEditMenuPrice = async (item: MenuItem, newRupees: string) => {
+    const priceCents = Math.max(0, Math.round(Number(newRupees || 0) * 100));
+    await api.updateMenuItem(item.id, { priceCents });
+    await loadAll();
+    notify(`Updated ${item.name}`);
+  };
+
+  const handleToggleMenu = async (item: MenuItem) => {
+    await api.updateMenuItem(item.id, { isAvailable: !item.isAvailable });
+    await loadAll();
+  };
+
+  const handleDeleteMenu = async (id: string) => {
+    await api.deleteMenuItem(id);
+    await loadAll();
+    notify('Menu item removed');
+  };
+
+  // Table actions
+  const handleAddTable = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTableNum.trim()) return;
+    await api.createTable({
+      tableNumber: newTableNum,
+      zone: newTableZone,
+      capacity: Number(newTableCap || 4),
+    });
+    setNewTableNum('');
+    await loadAll();
+    notify('Table added!');
+  };
+
+  const handleToggleTable = async (t: DiningTable) => {
+    await api.updateTable(t.id, { isActive: !t.isActive });
+    await loadAll();
+  };
+
+  const handleDeleteTable = async (id: string) => {
+    await api.deleteTable(id);
+    await loadAll();
+    notify('Table deleted');
+  };
+
+  // Payment option actions
+  const handleTogglePayment = async (po: PaymentOption) => {
+    await api.updatePaymentOption(po.id, { isEnabled: !po.isEnabled });
+    await loadAll();
+    notify(`${po.label} ${!po.isEnabled ? 'enabled' : 'disabled'}`);
+  };
+
+  const handleSavePaymentLabel = async (po: PaymentOption, label: string, hint: string) => {
+    await api.updatePaymentOption(po.id, { label, hint });
+    await loadAll();
+    notify(`Saved ${label}`);
+  };
+
+  // Coupon actions
+  const handleAddCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCouponCode.trim()) return;
+    const rawVal = Number(newCouponVal || 0);
+    const value = newCouponType === 'FLAT' ? Math.round(rawVal * 100) : Math.round(rawVal);
+    await api.createCoupon({ code: newCouponCode, discountType: newCouponType, value });
+    setNewCouponCode('');
+    await loadAll();
+    notify('Coupon created!');
+  };
+
+  const handleToggleCoupon = async (c: Coupon) => {
+    await api.updateCoupon(c.id, { isEnabled: !c.isEnabled });
+    await loadAll();
+  };
+
+  const handleDeleteCoupon = async (id: string) => {
+    await api.deleteCoupon(id);
+    await loadAll();
+    notify('Coupon deleted');
+  };
+
+  // Bill Settings
+  const handleSaveBillSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!billForm) return;
+    await api.updateBillSettings(billForm);
+    await loadAll();
+    notify('Bill print words & settings saved!');
+  };
+
+  const tabBtn = (id: AdminTab, label: string) => (
+    <button
+      onClick={() => setTab(id)}
+      className={`btn ${tab === id ? 'btn-primary' : 'btn-secondary'}`}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {user && user.role !== 'MANAGER' && (
+        <div className="card" style={{ background: '#fff4e5', borderColor: '#f08804', color: '#b12704', fontWeight: 600 }}>
+          ⚠️ Signed in as {user.name} ({user.role}). Administrator settings are restricted to MANAGER role.
+        </div>
+      )}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+        <h1 style={{ margin: 0 }}>⚙️ Administrator Control Panel</h1>
+        {msg && (
+          <div style={{ background: '#e6f4ea', color: '#007600', padding: '6px 12px', borderRadius: 6, fontWeight: 700 }}>
+            {msg}
+          </div>
+        )}
+      </div>
+
+      <PrintableReceipt order={manualPrintOrder} billSettings={config?.billSettings} />
+
+      {orders.some((o) => Boolean(o.upiAlertAt) && o.status !== 'PAID' && o.status !== 'CANCELLED') && (
+        <div
+          className="card no-print"
+          style={{
+            background: '#fff3cd',
+            border: '2px solid #f08804',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <strong style={{ color: '#9a3412', fontSize: 15 }}>
+            📲 Live UPI Payment Alerts — Verify Received Amount &amp; Confirm
+          </strong>
+          {orders
+            .filter((o) => Boolean(o.upiAlertAt) && o.status !== 'PAID' && o.status !== 'CANCELLED')
+            .map((o) => (
+              <div
+                key={o.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                  background: '#fff',
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  border: '1px solid #f0c14b',
+                }}
+              >
+                <div>
+                  <strong>{o.billNumber}</strong> · {o.tableNumber || o.tokenNumber || o.orderType} ·{' '}
+                  <strong style={{ color: '#007600' }}>{formatCurrency(o.totalCents)}</strong>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    className="btn btn-primary"
+                    style={{ fontSize: 12 }}
+                    onClick={async () => {
+                      const { order } = await api.settleOrder(o.id, {
+                        idempotencyKey: `admin_upi_${o.id}_${o.totalCents}`,
+                        payments: [{ method: 'UPI', amountCents: o.totalCents, reference: 'ADMIN_VERIFIED_UPI' }],
+                      });
+                      setManualPrintOrder(order);
+                      await loadAll();
+                      notify(`✅ Admin confirmed UPI for ${order.billNumber}. Printing settlement bill...`);
+                      setTimeout(() => {
+                        if (typeof window !== 'undefined') window.print();
+                      }, 250);
+                    }}
+                  >
+                    ✅ Confirm UPI Received &amp; Auto-Print
+                  </button>
+                  <button
+                    className="btn btn-secondary"
+                    style={{ fontSize: 12 }}
+                    onClick={() => {
+                      setManualPrintOrder(o);
+                      notify(`🛡️ Admin Verified Manual Print for ${o.billNumber}`);
+                      setTimeout(() => {
+                        if (typeof window !== 'undefined') window.print();
+                      }, 250);
+                    }}
+                  >
+                    🛡️ Admin Manual Print
+                  </button>
+                </div>
+              </div>
+            ))}
+        </div>
+      )}
+
+      <div className="no-print" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {tabBtn('setup', billForm?.setupCompleted ? '🪄 Setup Wizard ✅' : '🪄 Setup Wizard')}
+        {tabBtn('menu', '🍽️ Menu Items')}
+        {tabBtn('tables', '🪑 Dining Tables')}
+        {tabBtn('payments', '💳 Payment Modes')}
+        {tabBtn('coupons', '🏷️ Coupons & Discounts')}
+        {tabBtn('bill', '🖨️ Bill Print Words & Details')}
+        {tabBtn('staff', '👥 User Database & Payroll')}
+      </div>
+
+      {tab === 'setup' && billForm && (
+        <div className="card no-print" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 20 }}>🪄 Complete Restaurant Setup Wizard</h2>
+              <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
+                Step {wizardStep} of 5 · Configure your restaurant profile, logos, taxes, and payment verification in one place.
+              </div>
+            </div>
+            <div style={{ fontSize: 12, fontWeight: 700, padding: '4px 10px', borderRadius: 12, background: billForm.setupCompleted ? '#e6f4ea' : '#fff3cd', color: billForm.setupCompleted ? '#007600' : '#9a3412' }}>
+              {billForm.setupCompleted ? '✅ Setup Completed' : '⏳ Setup Pending'}
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 8 }}>
+            {[
+              { step: 1 as const, label: '1. Restaurant & Map' },
+              { step: 2 as const, label: '2. Logos & BG' },
+              { step: 3 as const, label: '3. Tax & Bill' },
+              { step: 4 as const, label: '4. UPI & Card' },
+              { step: 5 as const, label: '5. Review & Save' },
+            ].map((s) => (
+              <button
+                key={s.step}
+                type="button"
+                onClick={() => setWizardStep(s.step)}
+                style={{
+                  padding: '8px 6px',
+                  borderRadius: 8,
+                  border: wizardStep === s.step ? '2px solid var(--amz-orange)' : '1px solid var(--amz-border)',
+                  background: wizardStep === s.step ? '#fef8f2' : wizardStep > s.step ? '#e6f4ea' : '#fff',
+                  fontWeight: 700,
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+
+          {wizardStep === 1 && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Restaurant Name *
+                <input className="input" value={billForm.restaurantName} onChange={(e) => setBillForm({ ...billForm, restaurantName: e.target.value })} placeholder="e.g. BistroPOS Kitchen" />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Invoice Title / Tagline
+                <input className="input" value={billForm.invoiceTitle} onChange={(e) => setBillForm({ ...billForm, invoiceTitle: e.target.value })} placeholder="e.g. TAX INVOICE" />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Restaurant Phone Number *
+                <input className="input" value={billForm.phone} onChange={(e) => setBillForm({ ...billForm, phone: e.target.value })} placeholder="e.g. +91 98765 43210" />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700, gridColumn: '1 / -1' }}>
+                Full Address *
+                <input className="input" value={billForm.addressLine} onChange={(e) => setBillForm({ ...billForm, addressLine: e.target.value })} placeholder="Door No, Street, Area, City, Pincode" />
+              </label>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, gridColumn: '1 / -1' }}>
+                <span style={{ fontSize: 12, fontWeight: 700 }}>Google Maps Location Link / Coordinates</span>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <input
+                    className="input"
+                    style={{ flex: 1, minWidth: 220 }}
+                    value={billForm.mapLocation}
+                    onChange={(e) => setBillForm({ ...billForm, mapLocation: e.target.value })}
+                    placeholder="https://maps.google.com/?q=13.0827,80.2707"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      if (typeof navigator !== 'undefined' && navigator.geolocation) {
+                        navigator.geolocation.getCurrentPosition(
+                          (pos) => {
+                            const url = `https://maps.google.com/?q=${pos.coords.latitude.toFixed(6)},${pos.coords.longitude.toFixed(6)}`;
+                            setBillForm({ ...billForm, mapLocation: url });
+                            notify('📍 GPS location captured!');
+                          },
+                          () => notify('Unable to fetch GPS. Paste Google Maps URL manually.')
+                        );
+                      }
+                    }}
+                  >
+                    📍 Use Current GPS
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {wizardStep === 2 && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 14 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, border: '1px solid var(--amz-border)', borderRadius: 10, padding: 12 }}>
+                <strong style={{ fontSize: 13 }}>🌐 Web Page Logo URL</strong>
+                <input className="input" value={billForm.webLogoUrl} onChange={(e) => setBillForm({ ...billForm, webLogoUrl: e.target.value })} placeholder="https://.../web-logo.png" />
+                {billForm.webLogoUrl && (
+                  <img src={billForm.webLogoUrl} alt="Web Logo" style={{ height: 52, objectFit: 'contain', alignSelf: 'flex-start', borderRadius: 6 }} />
+                )}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, border: '1px solid var(--amz-border)', borderRadius: 10, padding: 12 }}>
+                <strong style={{ fontSize: 13 }}>📱 Mobile App Logo URL</strong>
+                <input className="input" value={billForm.appLogoUrl} onChange={(e) => setBillForm({ ...billForm, appLogoUrl: e.target.value })} placeholder="https://.../app-logo.png" />
+                {billForm.appLogoUrl && (
+                  <img src={billForm.appLogoUrl} alt="App Logo" style={{ height: 52, objectFit: 'contain', alignSelf: 'flex-start', borderRadius: 6 }} />
+                )}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, border: '1px solid var(--amz-border)', borderRadius: 10, padding: 12 }}>
+                <strong style={{ fontSize: 13 }}>🖼️ Background / Watermark Logo URL</strong>
+                <input className="input" value={billForm.backgroundLogoUrl} onChange={(e) => setBillForm({ ...billForm, backgroundLogoUrl: e.target.value })} placeholder="https://.../bg-logo.png" />
+                {billForm.backgroundLogoUrl && (
+                  <img src={billForm.backgroundLogoUrl} alt="Background Logo" style={{ height: 52, objectFit: 'contain', alignSelf: 'flex-start', borderRadius: 6 }} />
+                )}
+              </div>
+            </div>
+          )}
+
+          {wizardStep === 3 && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                GSTIN
+                <input className="input" value={billForm.gstin} onChange={(e) => setBillForm({ ...billForm, gstin: e.target.value })} placeholder="e.g. 29ABCDE1234F1Z5" />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Default GST %
+                <select className="input" value={billForm.defaultTaxRateBps} onChange={(e) => setBillForm({ ...billForm, defaultTaxRateBps: Number(e.target.value) })}>
+                  <option value={0}>0% (No GST)</option>
+                  <option value={500}>5% (Standard Restaurant)</option>
+                  <option value={1200}>12%</option>
+                  <option value={1800}>18%</option>
+                </select>
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Service Charge (%)
+                <input className="input" type="number" step="0.5" value={(billForm.serviceChargeBps / 100).toString()} onChange={(e) => setBillForm({ ...billForm, serviceChargeBps: Math.round(Number(e.target.value || 0) * 100) })} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Takeaway Packaging (₹)
+                <input className="input" type="number" value={(billForm.takeawayPackagingCents / 100).toString()} onChange={(e) => setBillForm({ ...billForm, takeawayPackagingCents: Math.round(Number(e.target.value || 0) * 100) })} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Bill Print Language
+                <select className="input" value={billForm.printLanguage} onChange={(e) => setBillForm({ ...billForm, printLanguage: e.target.value as PrintLanguage })}>
+                  <option value="en">English</option>
+                  <option value="ta">தமிழ் (Tamil)</option>
+                  <option value="bilingual">Bilingual (English + தமிழ்)</option>
+                </select>
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700, gridColumn: '1 / -1' }}>
+                Bill Footer Message
+                <input className="input" value={billForm.footerText} onChange={(e) => setBillForm({ ...billForm, footerText: e.target.value })} />
+              </label>
+            </div>
+          )}
+
+          {wizardStep === 4 && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Merchant UPI ID (VPA)
+                <input className="input" value={billForm.upiVpa} onChange={(e) => setBillForm({ ...billForm, upiVpa: e.target.value })} placeholder="e.g. bistropos@okicici" />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                UPI Merchant Display Name
+                <input className="input" value={billForm.upiMerchantName} onChange={(e) => setBillForm({ ...billForm, upiMerchantName: e.target.value })} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Card Terminal Mode
+                <select className="input" value={billForm.cardTerminalMode} onChange={(e) => setBillForm({ ...billForm, cardTerminalMode: e.target.value as 'STANDALONE' | 'INTEGRATED' })}>
+                  <option value="STANDALONE">Standalone EDC / Swipe Machine</option>
+                  <option value="INTEGRATED">Integrated EDC Terminal</option>
+                </select>
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, gridColumn: '1 / -1' }}>
+                <input type="checkbox" checked={billForm.upiRequireRef} onChange={(e) => setBillForm({ ...billForm, upiRequireRef: e.target.checked })} />
+                Require UPI UTR / Reference No. before Biller confirms
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, gridColumn: '1 / -1' }}>
+                <input type="checkbox" checked={billForm.cardRequireRef} onChange={(e) => setBillForm({ ...billForm, cardRequireRef: e.target.checked })} />
+                Require Card Approval Code / RRN / Last 4 Digits before Biller confirms
+              </label>
+            </div>
+          )}
+
+          {wizardStep === 5 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, background: '#f7fafa', padding: 14, borderRadius: 10, border: '1px solid var(--amz-border)' }}>
+              <strong>📋 Setup Readiness Checklist</strong>
+              <div style={{ fontSize: 13 }}>
+                {billForm.restaurantName && billForm.phone && billForm.addressLine ? '✅' : '⚠️'} Restaurant Info: <strong>{billForm.restaurantName || 'Missing'}</strong> · {billForm.phone || 'No Phone'} · {billForm.mapLocation ? 'Map Linked' : 'No Map Link'}
+              </div>
+              <div style={{ fontSize: 13 }}>
+                {billForm.webLogoUrl || billForm.appLogoUrl ? '✅' : 'ℹ️'} Logos: Web {billForm.webLogoUrl ? 'Set' : 'Not set'} · App {billForm.appLogoUrl ? 'Set' : 'Not set'} · BG {billForm.backgroundLogoUrl ? 'Set' : 'Not set'}
+              </div>
+              <div style={{ fontSize: 13 }}>
+                {billForm.upiVpa ? '✅' : '⚠️'} UPI Payment QR: <strong>{billForm.upiVpa || 'Not configured'}</strong> · Card: {billForm.cardTerminalMode}
+              </div>
+              <div style={{ fontSize: 13 }}>
+                {tables.length > 0 ? '✅' : '⚠️'} Dining Tables: <strong>{tables.length}</strong> · Menu Items: <strong>{menuItems.length}</strong> · Staff Users: <strong>{staffList.length}</strong>
+              </div>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 8, borderTop: '1px solid #eee' }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={wizardStep === 1}
+              onClick={() => setWizardStep((s) => (s > 1 ? ((s - 1) as 1 | 2 | 3 | 4 | 5) : s))}
+            >
+              ← Back
+            </button>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={async () => {
+                  await api.updateBillSettings(billForm);
+                  await loadAll();
+                  notify('Setup draft saved!');
+                }}
+              >
+                Save Draft
+              </button>
+              {wizardStep < 5 ? (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => setWizardStep((s) => (s < 5 ? ((s + 1) as 1 | 2 | 3 | 4 | 5) : s))}
+                >
+                  Next →
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={async () => {
+                    const completed = { ...billForm, setupCompleted: true };
+                    setBillForm(completed);
+                    await api.updateBillSettings(completed);
+                    await loadAll();
+                    notify('🎉 All restaurant setup completed and saved!');
+                  }}
+                >
+                  ✅ Save &amp; Complete All Setup
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'menu' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <form onSubmit={handleAddMenu} className="card" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <strong style={{ width: '100%' }}>+ Add New Dish</strong>
+            <input className="input" style={{ flex: 2, minWidth: 150 }} placeholder="Dish name (English)" value={newItemName} onChange={(e) => setNewItemName(e.target.value)} required />
+            <input className="input" style={{ flex: 2, minWidth: 150 }} placeholder="தமிழ் பெயர் (Tamil name)" value={newItemNameTa} onChange={(e) => setNewItemNameTa(e.target.value)} />
+            <select className="input" style={{ width: 150 }} value={newItemStation} onChange={(e) => setNewItemStation(e.target.value)}>
+              <option value="Main Kitchen">Main Kitchen</option>
+              <option value="Tandoor & Grill">Tandoor &amp; Grill</option>
+              <option value="Beverage Bar">Beverage Bar</option>
+              <option value="Dessert Counter">Dessert Counter</option>
+            </select>
+            <select className="input" style={{ width: 150 }} value={newItemCat} onChange={(e) => setNewItemCat(e.target.value)}>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+            <input className="input" style={{ width: 100 }} placeholder="Price (₹)" value={newItemPrice} onChange={(e) => setNewItemPrice(e.target.value)} />
+            <input className="input" style={{ flex: 2, minWidth: 180 }} placeholder="Image URL (optional)" value={newItemImg} onChange={(e) => setNewItemImg(e.target.value)} />
+            <label style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 4 }}>
+              <input type="checkbox" checked={newItemVeg} onChange={(e) => setNewItemVeg(e.target.checked)} /> Veg
+            </label>
+            <button type="submit" className="btn btn-primary">Add Dish</button>
+          </form>
+
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {menuItems.map((item) => (
+              <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 12, borderBottom: '1px solid #eee', paddingBottom: 8, flexWrap: 'wrap' }}>
+                <img src={item.imageUrl} alt={item.name} style={{ width: 48, height: 48, borderRadius: 6, objectFit: 'cover' }} />
+                <div style={{ flex: 1, minWidth: 180 }}>
+                  <div style={{ fontWeight: 700 }}>
+                    {item.name} {item.nameTa ? `· ${item.nameTa}` : ''}
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                    {item.categoryName} · {item.kitchenStation || 'Main Kitchen'} · {formatCurrency(item.priceCents)} · GST {(item.taxRateBps / 100).toFixed(0)}%
+                  </div>
+                </div>
+                <button
+                  onClick={async () => {
+                    const nextTa = prompt(`Tamil name for ${item.name}:`, item.nameTa || '');
+                    if (nextTa !== null) {
+                      await api.updateMenuItem(item.id, { nameTa: nextTa });
+                      await loadAll();
+                      notify(`Updated Tamil name for ${item.name}`);
+                    }
+                  }}
+                  className="btn btn-secondary"
+                  style={{ fontSize: 12 }}
+                >
+                  ✏️ Tamil Name
+                </button>
+                <button
+                  onClick={() => {
+                    const next = prompt(`New price (₹) for ${item.name}:`, String(item.priceCents / 100));
+                    if (next !== null) void handleEditMenuPrice(item, next);
+                  }}
+                  className="btn btn-secondary"
+                  style={{ fontSize: 12 }}
+                >
+                  ✏️ Edit Price
+                </button>
+                <button onClick={() => handleToggleMenu(item)} className="btn btn-secondary" style={{ fontSize: 12 }}>
+                  {item.isAvailable ? '✅ Enabled' : '🚫 Disabled'}
+                </button>
+                <button onClick={() => handleDeleteMenu(item.id)} className="btn btn-secondary" style={{ fontSize: 12, color: '#b12704' }}>
+                  🗑️ Delete
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === 'tables' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <form onSubmit={handleAddTable} className="card" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <strong style={{ width: '100%' }}>+ Add Dining Table</strong>
+            <input className="input" style={{ width: 130 }} placeholder="Table # (e.g. T5)" value={newTableNum} onChange={(e) => setNewTableNum(e.target.value)} required />
+            <input className="input" style={{ width: 160 }} placeholder="Zone" value={newTableZone} onChange={(e) => setNewTableZone(e.target.value)} />
+            <input className="input" style={{ width: 100 }} placeholder="Seats" value={newTableCap} onChange={(e) => setNewTableCap(e.target.value)} />
+            <button type="submit" className="btn btn-primary">Add Table</button>
+          </form>
+
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {tables.map((t) => (
+              <div key={t.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #eee', paddingBottom: 8, gap: 10, flexWrap: 'wrap' }}>
+                <div>
+                  <strong>{t.tableNumber}</strong> · {t.zone} ({t.capacity} seats) — <span style={{ fontSize: 12 }}>{t.status}</span>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button onClick={() => handleToggleTable(t)} className="btn btn-secondary" style={{ fontSize: 12 }}>
+                    {t.isActive ? '✅ Enabled' : '🚫 Disabled'}
+                  </button>
+                  <button onClick={() => handleDeleteTable(t.id)} className="btn btn-secondary" style={{ fontSize: 12, color: '#b12704' }}>
+                    🗑️ Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === 'payments' && config && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <h2 style={{ margin: 0, fontSize: 18 }}>Enable, Disable &amp; Edit Payment Modes</h2>
+            {config.paymentOptions.map((po) => (
+              <div key={po.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #eee', paddingBottom: 10, gap: 10, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span style={{ fontSize: 24 }}>{po.icon}</span>
+                  <div>
+                    <div style={{ fontWeight: 700 }}>{po.label} ({po.method})</div>
+                    <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>{po.hint}</div>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    onClick={() => {
+                      const label = prompt('Payment label:', po.label);
+                      const hint = prompt('Payment hint:', po.hint);
+                      if (label !== null && hint !== null) void handleSavePaymentLabel(po, label, hint);
+                    }}
+                    className="btn btn-secondary"
+                    style={{ fontSize: 12 }}
+                  >
+                    ✏️ Edit
+                  </button>
+                  <button onClick={() => handleTogglePayment(po)} className="btn btn-secondary" style={{ fontSize: 12 }}>
+                    {po.isEnabled ? '✅ Enabled' : '🚫 Disabled'}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {billForm && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                await api.updateBillSettings({
+                  upiVpa: billForm.upiVpa,
+                  upiMerchantName: billForm.upiMerchantName,
+                  upiRequireRef: billForm.upiRequireRef,
+                  cardTerminalMode: billForm.cardTerminalMode,
+                  cardRequireRef: billForm.cardRequireRef,
+                });
+                await loadAll();
+                notify('UPI & Card verification settings saved!');
+              }}
+              className="card"
+              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+            >
+              <h2 style={{ margin: 0, fontSize: 18 }}>📱 UPI &amp; 💳 Card Confirmation Settings</h2>
+              <p style={{ margin: 0, fontSize: 13, color: 'var(--amz-muted)' }}>
+                Configure how the Biller verifies UPI QR and Card swipe payments before closing a bill.
+              </p>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                  Merchant UPI ID (VPA)
+                  <input
+                    className="input"
+                    placeholder="e.g. bistropos@okicici"
+                    value={billForm.upiVpa}
+                    onChange={(e) => setBillForm({ ...billForm, upiVpa: e.target.value })}
+                  />
+                </label>
+
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                  UPI Merchant Display Name
+                  <input
+                    className="input"
+                    placeholder="e.g. BistroPOS Restaurant"
+                    value={billForm.upiMerchantName}
+                    onChange={(e) => setBillForm({ ...billForm, upiMerchantName: e.target.value })}
+                  />
+                </label>
+
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                  Card EDC Terminal Mode
+                  <select
+                    className="input"
+                    value={billForm.cardTerminalMode}
+                    onChange={(e) =>
+                      setBillForm({
+                        ...billForm,
+                        cardTerminalMode: e.target.value as 'STANDALONE' | 'INTEGRATED',
+                      })
+                    }
+                  >
+                    <option value="STANDALONE">Standalone EDC / Swipe Machine</option>
+                    <option value="INTEGRATED">Integrated EDC Terminal</option>
+                  </select>
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', paddingTop: 4 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    checked={billForm.upiRequireRef}
+                    onChange={(e) => setBillForm({ ...billForm, upiRequireRef: e.target.checked })}
+                  />
+                  Require UPI UTR / Reference No. before Biller confirms
+                </label>
+
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    checked={billForm.cardRequireRef}
+                    onChange={(e) => setBillForm({ ...billForm, cardRequireRef: e.target.checked })}
+                  />
+                  Require Card Approval Code / RRN / Last 4 Digits before Biller confirms
+                </label>
+              </div>
+
+              <div>
+                <button type="submit" className="btn btn-primary">
+                  Save UPI &amp; Card Settings
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
+      {tab === 'coupons' && config && billForm && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="card" style={{ display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'center' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
+              <input
+                type="checkbox"
+                checked={billForm.enableCoupons}
+                onChange={async (e) => {
+                  const next = { ...billForm, enableCoupons: e.target.checked };
+                  setBillForm(next);
+                  await api.updateBillSettings({ enableCoupons: e.target.checked });
+                  await loadAll();
+                  notify(`Coupons ${e.target.checked ? 'enabled' : 'disabled'} in Biller`);
+                }}
+              />
+              Enable Coupons in Biller
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700 }}>
+              <input
+                type="checkbox"
+                checked={billForm.enableCustomDiscount}
+                onChange={async (e) => {
+                  const next = { ...billForm, enableCustomDiscount: e.target.checked };
+                  setBillForm(next);
+                  await api.updateBillSettings({ enableCustomDiscount: e.target.checked });
+                  await loadAll();
+                  notify(`Custom ₹ Discount ${e.target.checked ? 'enabled' : 'disabled'} in Biller`);
+                }}
+              />
+              Enable Custom ₹ Discount in Biller
+            </label>
+          </div>
+
+          <form onSubmit={handleAddCoupon} className="card" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <strong style={{ width: '100%' }}>+ Create Coupon</strong>
+            <input className="input" style={{ width: 160 }} placeholder="Code (e.g. SAVE20)" value={newCouponCode} onChange={(e) => setNewCouponCode(e.target.value)} required />
+            <select className="input" style={{ width: 140 }} value={newCouponType} onChange={(e) => setNewCouponType(e.target.value as 'PERCENT' | 'FLAT')}>
+              <option value="PERCENT">% Off</option>
+              <option value="FLAT">Flat ₹ Off</option>
+            </select>
+            <input className="input" style={{ width: 110 }} placeholder="Value" value={newCouponVal} onChange={(e) => setNewCouponVal(e.target.value)} />
+            <button type="submit" className="btn btn-primary">Add Coupon</button>
+          </form>
+
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {config.coupons.map((c) => (
+              <div key={c.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #eee', paddingBottom: 8 }}>
+                <div>
+                  <strong>🏷️ {c.code}</strong> —{' '}
+                  {c.discountType === 'PERCENT' ? `${c.value}% Off` : `${formatCurrency(c.value)} Flat Off`}
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button onClick={() => handleToggleCoupon(c)} className="btn btn-secondary" style={{ fontSize: 12 }}>
+                    {c.isEnabled ? '✅ Enabled' : '🚫 Disabled'}
+                  </button>
+                  <button onClick={() => handleDeleteCoupon(c.id)} className="btn btn-secondary" style={{ fontSize: 12, color: '#b12704' }}>
+                    🗑️ Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tab === 'bill' && billForm && (
+        <form onSubmit={handleSaveBillSettings} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 680 }}>
+          <h2 style={{ margin: 0, fontSize: 18 }}>Bill Print Language, GST %, Words &amp; Details</h2>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <label style={{ fontSize: 13, fontWeight: 600 }}>
+              Bill Print Language (English / தமிழ்)
+              <select
+                className="input"
+                value={billForm.printLanguage}
+                onChange={(e) => setBillForm({ ...billForm, printLanguage: e.target.value as PrintLanguage })}
+              >
+                <option value="en">English Only</option>
+                <option value="ta">தமிழ் (Tamil Only)</option>
+                <option value="bilingual">Bilingual (English + தமிழ்)</option>
+              </select>
+            </label>
+
+            <div style={{ fontSize: 13, fontWeight: 600 }}>
+              Default GST % (Apply to Menu)
+              <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                <select
+                  className="input"
+                  value={billForm.defaultTaxRateBps}
+                  onChange={(e) => setBillForm({ ...billForm, defaultTaxRateBps: Number(e.target.value) })}
+                >
+                  <option value={0}>0% (No GST)</option>
+                  <option value={500}>5% GST (Restaurant Standard)</option>
+                  <option value={1200}>12% GST</option>
+                  <option value={1800}>18% GST</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await api.applyGstToAllMenu(billForm.defaultTaxRateBps);
+                    await loadAll();
+                    notify(`Applied ${res.taxRateBps / 100}% GST to all ${res.updatedCount} dishes!`);
+                  }}
+                  className="btn btn-secondary"
+                  style={{ whiteSpace: 'nowrap', fontSize: 12 }}
+                >
+                  Apply to All
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <label style={{ fontSize: 13, fontWeight: 600 }}>
+            Restaurant Name
+            <input className="input" value={billForm.restaurantName} onChange={(e) => setBillForm({ ...billForm, restaurantName: e.target.value })} />
+          </label>
+          <label style={{ fontSize: 13, fontWeight: 600 }}>
+            Invoice Header Title
+            <input className="input" value={billForm.invoiceTitle} onChange={(e) => setBillForm({ ...billForm, invoiceTitle: e.target.value })} />
+          </label>
+          <label style={{ fontSize: 13, fontWeight: 600 }}>
+            Address &amp; Phone Line
+            <input className="input" value={billForm.addressLine} onChange={(e) => setBillForm({ ...billForm, addressLine: e.target.value })} />
+          </label>
+          <label style={{ fontSize: 13, fontWeight: 600 }}>
+            GSTIN / Tax Registration Text
+            <input className="input" value={billForm.gstin} onChange={(e) => setBillForm({ ...billForm, gstin: e.target.value })} />
+          </label>
+          <label style={{ fontSize: 13, fontWeight: 600 }}>
+            Receipt Footer Words
+            <input className="input" value={billForm.footerText} onChange={(e) => setBillForm({ ...billForm, footerText: e.target.value })} />
+          </label>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <label style={{ fontSize: 13, fontWeight: 600 }}>
+              Dine-In Service Charge (%)
+              <input
+                className="input"
+                type="number"
+                min="0"
+                step="0.5"
+                value={billForm.serviceChargeBps / 100}
+                onChange={(e) => setBillForm({ ...billForm, serviceChargeBps: Math.round(Number(e.target.value || 0) * 100) })}
+              />
+            </label>
+            <label style={{ fontSize: 13, fontWeight: 600 }}>
+              Takeaway Packaging Charge (₹)
+              <input
+                className="input"
+                type="number"
+                min="0"
+                value={billForm.takeawayPackagingCents / 100}
+                onChange={(e) => setBillForm({ ...billForm, takeawayPackagingCents: Math.round(Number(e.target.value || 0) * 100) })}
+              />
+            </label>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 6 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
+              <input type="checkbox" checked={billForm.enableBillPrint} onChange={(e) => setBillForm({ ...billForm, enableBillPrint: e.target.checked })} />
+              Enable Bill Printing
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
+              <input type="checkbox" checked={billForm.enableCoupons} onChange={(e) => setBillForm({ ...billForm, enableCoupons: e.target.checked })} />
+              Enable Coupons in Biller
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
+              <input type="checkbox" checked={billForm.enableCustomDiscount} onChange={(e) => setBillForm({ ...billForm, enableCustomDiscount: e.target.checked })} />
+              Enable Custom ₹ Discount in Biller
+            </label>
+          </div>
+
+          <button type="submit" className="btn btn-primary" style={{ width: 'fit-content' }}>
+            Save Bill Settings
+          </button>
+        </form>
+      )}
+
+      {tab === 'staff' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setStfError(null);
+              try {
+                await api.createStaff({
+                  name: stfName,
+                  email: stfEmail,
+                  password: stfPassword,
+                  role: stfRole,
+                  phone: stfPhone,
+                  aadharNumber: stfAadhar,
+                  address: stfAddress,
+                  emergencyContact: stfEmergency,
+                  joiningDate: stfJoiningDate,
+                  baseSalaryCents: Math.round(Number(stfSalary || 0) * 100),
+                  bankAccount: stfBank,
+                });
+                setStfName('');
+                setStfEmail('');
+                setStfPhone('');
+                setStfAadhar('');
+                setStfAddress('');
+                setStfEmergency('');
+                setStfBank('');
+                await loadAll();
+                notify('Staff user saved to User Database!');
+              } catch (err) {
+                setStfError(err instanceof Error ? err.message : 'Failed to save staff');
+              }
+            }}
+            className="card"
+            style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+          >
+            <h2 style={{ margin: 0, fontSize: 18 }}>🪪 Add Staff to User Database (with Aadhar &amp; Joining Details)</h2>
+            {stfError && <div style={{ color: '#b12704', fontSize: 13, fontWeight: 600 }}>{stfError}</div>}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
+              <input className="input" placeholder="Full Name *" value={stfName} onChange={(e) => setStfName(e.target.value)} required />
+              <input className="input" type="email" placeholder="Email *" value={stfEmail} onChange={(e) => setStfEmail(e.target.value)} required />
+              <input className="input" placeholder="Password" value={stfPassword} onChange={(e) => setStfPassword(e.target.value)} />
+              <select className="input" value={stfRole} onChange={(e) => setStfRole(e.target.value as StaffRole)}>
+                <option value="WAITER">WAITER</option>
+                <option value="CASHIER">CASHIER</option>
+                <option value="CHEF">CHEF</option>
+                <option value="MANAGER">MANAGER</option>
+              </select>
+              <input className="input" placeholder="Phone Number" value={stfPhone} onChange={(e) => setStfPhone(e.target.value)} />
+              <input className="input" placeholder="Aadhar No (12 digits) *" value={stfAadhar} onChange={(e) => setStfAadhar(e.target.value)} required />
+              <label style={{ fontSize: 12, fontWeight: 600 }}>
+                Joining Date
+                <input className="input" type="date" value={stfJoiningDate} onChange={(e) => setStfJoiningDate(e.target.value)} />
+              </label>
+              <label style={{ fontSize: 12, fontWeight: 600 }}>
+                Monthly Salary (₹)
+                <input className="input" type="number" value={stfSalary} onChange={(e) => setStfSalary(e.target.value)} />
+              </label>
+              <input className="input" placeholder="Bank A/C or UPI ID" value={stfBank} onChange={(e) => setStfBank(e.target.value)} />
+              <input className="input" placeholder="Emergency Contact" value={stfEmergency} onChange={(e) => setStfEmergency(e.target.value)} />
+              <input className="input" style={{ gridColumn: 'span 2' }} placeholder="Residential Address" value={stfAddress} onChange={(e) => setStfAddress(e.target.value)} />
+            </div>
+            <button type="submit" className="btn btn-primary" style={{ width: 'fit-content' }}>
+              Save Staff to User Database
+            </button>
+          </form>
+
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <h2 style={{ margin: 0, fontSize: 18 }}>👥 User Database ({staffList.length} Staff)</h2>
+            {staffList.map((s) => (
+              <div
+                key={s.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  borderBottom: '1px solid #eee',
+                  paddingBottom: 10,
+                  gap: 12,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 800 }}>
+                    {s.name} ({s.role}) {s.isActive === false ? '🚫 DISABLED' : ''}
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                    📧 {s.email} · 📱 {s.phone || '—'} · 🪪 Aadhar: <strong>{s.aadharNumber || '—'}</strong>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                    📅 Joined: {s.joiningDate || '—'} · 💰 Base Salary: <strong>{formatCurrency(s.baseSalaryCents || 0)}</strong> · 🏦 {s.bankAccount || '—'}
+                  </div>
+                  {s.address ? <div style={{ fontSize: 11, color: 'var(--amz-muted)' }}>🏠 {s.address}</div> : null}
+                </div>
+
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    onClick={async () => {
+                      const nextSal = prompt(`New monthly salary (₹) for ${s.name}:`, String((s.baseSalaryCents || 0) / 100));
+                      if (nextSal !== null) {
+                        await api.updateStaff(s.id, { baseSalaryCents: Math.round(Number(nextSal || 0) * 100) });
+                        await loadAll();
+                        notify(`Updated salary for ${s.name}`);
+                      }
+                    }}
+                    className="btn btn-secondary"
+                    style={{ fontSize: 12 }}
+                  >
+                    ✏️ Edit Salary
+                  </button>
+                  <button
+                    onClick={async () => {
+                      await api.updateStaff(s.id, { isActive: !(s.isActive ?? true) });
+                      await loadAll();
+                    }}
+                    className="btn btn-secondary"
+                    style={{ fontSize: 12 }}
+                  >
+                    {s.isActive ?? true ? '✅ Active' : '🚫 Disabled'}
+                  </button>
+                  <button
+                    onClick={async () => {
+                      await api.deleteStaff(s.id);
+                      await loadAll();
+                      notify(`Removed ${s.name}`);
+                    }}
+                    className="btn btn-secondary"
+                    style={{ fontSize: 12, color: '#b12704' }}
+                  >
+                    🗑️ Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!payStaffId) return;
+              await api.createPayroll({
+                staffId: payStaffId,
+                payMonth,
+                daysWorked: Number(payDays || 30),
+                bonusCents: Math.round(Number(payBonus || 0) * 100),
+                deductionsCents: Math.round(Number(payDeduct || 0) * 100),
+                paymentMode: payMode,
+                notes: payNotes,
+              });
+              setPayBonus('0');
+              setPayDeduct('0');
+              setPayNotes('');
+              await loadAll();
+              notify('Payroll slip generated!');
+            }}
+            className="card"
+            style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+          >
+            <h2 style={{ margin: 0, fontSize: 18 }}>💸 Generate Staff Payroll</h2>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
+              <select className="input" value={payStaffId} onChange={(e) => setPayStaffId(e.target.value)}>
+                {staffList.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({formatCurrency(s.baseSalaryCents || 0)})
+                  </option>
+                ))}
+              </select>
+              <input className="input" type="month" value={payMonth} onChange={(e) => setPayMonth(e.target.value)} />
+              <input className="input" type="number" min="0" max="31" placeholder="Days Worked" value={payDays} onChange={(e) => setPayDays(e.target.value)} />
+              <input className="input" type="number" min="0" placeholder="Bonus (₹)" value={payBonus} onChange={(e) => setPayBonus(e.target.value)} />
+              <input className="input" type="number" min="0" placeholder="Deductions (₹)" value={payDeduct} onChange={(e) => setPayDeduct(e.target.value)} />
+              <select className="input" value={payMode} onChange={(e) => setPayMode(e.target.value as 'UPI' | 'BANK' | 'CASH')}>
+                <option value="UPI">UPI</option>
+                <option value="BANK">Bank Transfer</option>
+                <option value="CASH">Cash</option>
+              </select>
+              <input className="input" placeholder="Notes (optional)" value={payNotes} onChange={(e) => setPayNotes(e.target.value)} />
+            </div>
+            <button type="submit" className="btn btn-primary" style={{ width: 'fit-content' }}>
+              Generate Salary Record
+            </button>
+          </form>
+
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <h2 style={{ margin: 0, fontSize: 18 }}>📄 Staff Payroll Ledger ({payrollList.length})</h2>
+            {payrollList.length === 0 ? (
+              <div style={{ color: 'var(--amz-muted)', fontSize: 13 }}>No payroll records generated yet.</div>
+            ) : (
+              payrollList.map((p) => (
+                <div
+                  key={p.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    borderBottom: '1px solid #eee',
+                    paddingBottom: 8,
+                    gap: 10,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700 }}>
+                      {p.staffName} ({p.staffRole}) · {p.payMonth} · Aadhar: {p.aadharNumber || '—'}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                      Days: {p.daysWorked} · Base: {formatCurrency(p.baseSalaryCents)} · Bonus: +{formatCurrency(p.bonusCents)} · Deduct: -{formatCurrency(p.deductionsCents)} · Mode: {p.paymentMode}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <strong style={{ fontSize: 16 }}>{formatCurrency(p.netPayCents)}</strong>
+                    {p.status === 'PAID' ? (
+                      <span style={{ color: '#007600', fontWeight: 700, fontSize: 13 }}>✅ PAID</span>
+                    ) : (
+                      <button
+                        onClick={async () => {
+                          await api.markPayrollPaid(p.id);
+                          await loadAll();
+                          notify(`Marked ${p.staffName} salary as PAID`);
+                        }}
+                        className="btn btn-primary"
+                        style={{ fontSize: 12, padding: '5px 12px' }}
+                      >
+                        Mark Paid
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

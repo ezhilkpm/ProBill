@@ -1,0 +1,24 @@
+{
+  "name": "amazon-model",
+  "private": true,
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev --workspace=@amazon-model/api",
+    "dev:web": "npm run dev --workspace=@amazon-model/web",
+    "dev:mobile": "npm run start --workspace=@amazon-model/mobile",
+    "build:shared": "npm run build --workspace=@amazon-model/shared",
+    "build:api": "npm run build --workspace=@amazon-model/api",
+    "build:web": "npm run build --workspace=@amazon-model/web",
+    "test:api": "npm run test --workspace=@amazon-model/api",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "dependencies": {
+    "expo-audio": "~58.0.12"
+  }
+}

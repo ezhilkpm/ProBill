@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: bistropos-api
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build:shared && npm run build:api
+    startCommand: npm run start --workspace=@amazon-model/api
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: DB_PATH
+        value: ./restaurant-billing.db
+
+  - type: web
+    name: bistropos-web
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build:shared && npm run build:web
+    startCommand: npm run start --workspace=@amazon-model/web
+    envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: NEXT_PUBLIC_API_URL
+        sync: false

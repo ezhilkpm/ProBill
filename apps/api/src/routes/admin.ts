@@ -1,0 +1,818 @@
+import crypto from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { Router } from 'express';
+import type {
+  BillSettings,
+  Coupon,
+  DiningTable,
+  MenuItem,
+  PaymentOption,
+  StaffPayrollRecord,
+  StaffRole,
+  StaffUser,
+} from '@amazon-model/shared';
+import { hashPassword } from '../auth.js';
+
+export function createAdminRouter(db: DatabaseSync): Router {
+  const router = Router();
+
+  router.get('/config', (_req, res) => {
+    const paymentOptions = db
+      .prepare('SELECT id, method, label, icon, hint, is_enabled FROM payment_options')
+      .all() as {
+      id: string;
+      method: PaymentOption['method'];
+      label: string;
+      icon: string;
+      hint: string;
+      is_enabled: number;
+    }[];
+
+    const coupons = db
+      .prepare('SELECT id, code, discount_type, value, is_enabled FROM coupons ORDER BY code ASC')
+      .all() as {
+      id: string;
+      code: string;
+      discount_type: 'PERCENT' | 'FLAT';
+      value: number;
+      is_enabled: number;
+    }[];
+
+    const bs = db
+      .prepare('SELECT * FROM bill_settings WHERE id = ?')
+      .get('default') as {
+      restaurant_name: string;
+      invoice_title: string;
+      address_line: string;
+      gstin: string;
+      footer_text: string;
+      enable_bill_print: number;
+      enable_coupons: number;
+      enable_custom_discount: number;
+      service_charge_bps: number;
+      takeaway_packaging_cents: number;
+      default_tax_rate_bps: number;
+      print_language: BillSettings['printLanguage'];
+      upi_vpa: string;
+      upi_merchant_name: string;
+      upi_require_ref: number;
+      card_terminal_mode: 'STANDALONE' | 'INTEGRATED';
+      card_require_ref: number;
+      phone: string;
+      map_location: string;
+      web_logo_url: string;
+      app_logo_url: string;
+      background_logo_url: string;
+      setup_completed: number;
+    };
+
+    res.json({
+      paymentOptions: paymentOptions.map((p) => ({
+        id: p.id,
+        method: p.method,
+        label: p.label,
+        icon: p.icon,
+        hint: p.hint,
+        isEnabled: Boolean(p.is_enabled),
+      })),
+      coupons: coupons.map((c) => ({
+        id: c.id,
+        code: c.code,
+        discountType: c.discount_type,
+        value: c.value,
+        isEnabled: Boolean(c.is_enabled),
+      })),
+      billSettings: {
+        restaurantName: bs.restaurant_name,
+        invoiceTitle: bs.invoice_title,
+        addressLine: bs.address_line,
+        gstin: bs.gstin,
+        footerText: bs.footer_text,
+        enableBillPrint: Boolean(bs.enable_bill_print),
+        enableCoupons: Boolean(bs.enable_coupons),
+        enableCustomDiscount: Boolean(bs.enable_custom_discount),
+        serviceChargeBps: bs.service_charge_bps || 0,
+        takeawayPackagingCents: bs.takeaway_packaging_cents || 0,
+        defaultTaxRateBps: bs.default_tax_rate_bps ?? 500,
+        printLanguage: bs.print_language || 'en',
+        upiVpa: bs.upi_vpa || '',
+        upiMerchantName: bs.upi_merchant_name || bs.restaurant_name || '',
+        upiRequireRef: Boolean(bs.upi_require_ref),
+        cardTerminalMode: bs.card_terminal_mode || 'STANDALONE',
+        cardRequireRef: Boolean(bs.card_require_ref),
+        phone: bs.phone || '',
+        mapLocation: bs.map_location || '',
+        webLogoUrl: bs.web_logo_url || '',
+        appLogoUrl: bs.app_logo_url || '',
+        backgroundLogoUrl: bs.background_logo_url || '',
+        setupCompleted: Boolean(bs.setup_completed),
+      } satisfies BillSettings,
+    });
+  });
+
+  router.patch('/bill-settings', (req, res) => {
+    const body = req.body as Partial<BillSettings>;
+    const current = db.prepare('SELECT * FROM bill_settings WHERE id = ?').get('default') as {
+      restaurant_name: string;
+      invoice_title: string;
+      address_line: string;
+      gstin: string;
+      footer_text: string;
+      enable_bill_print: number;
+      enable_coupons: number;
+      enable_custom_discount: number;
+      service_charge_bps: number;
+      takeaway_packaging_cents: number;
+      default_tax_rate_bps: number;
+      print_language: BillSettings['printLanguage'];
+      upi_vpa: string;
+      upi_merchant_name: string;
+      upi_require_ref: number;
+      card_terminal_mode: 'STANDALONE' | 'INTEGRATED';
+      card_require_ref: number;
+      phone: string;
+      map_location: string;
+      web_logo_url: string;
+      app_logo_url: string;
+      background_logo_url: string;
+      setup_completed: number;
+    };
+
+    const next: BillSettings = {
+      restaurantName: body.restaurantName ?? current.restaurant_name,
+      invoiceTitle: body.invoiceTitle ?? current.invoice_title,
+      addressLine: body.addressLine ?? current.address_line,
+      gstin: body.gstin ?? current.gstin,
+      footerText: body.footerText ?? current.footer_text,
+      enableBillPrint: body.enableBillPrint ?? Boolean(current.enable_bill_print),
+      enableCoupons: body.enableCoupons ?? Boolean(current.enable_coupons),
+      enableCustomDiscount: body.enableCustomDiscount ?? Boolean(current.enable_custom_discount),
+      serviceChargeBps: body.serviceChargeBps ?? (current.service_charge_bps || 0),
+      takeawayPackagingCents: body.takeawayPackagingCents ?? (current.takeaway_packaging_cents || 0),
+      defaultTaxRateBps: body.defaultTaxRateBps ?? (current.default_tax_rate_bps ?? 500),
+      printLanguage: body.printLanguage ?? (current.print_language || 'en'),
+      upiVpa: body.upiVpa ?? (current.upi_vpa || ''),
+      upiMerchantName: body.upiMerchantName ?? (current.upi_merchant_name || current.restaurant_name || ''),
+      upiRequireRef: body.upiRequireRef ?? Boolean(current.upi_require_ref),
+      cardTerminalMode: body.cardTerminalMode ?? (current.card_terminal_mode || 'STANDALONE'),
+      cardRequireRef: body.cardRequireRef ?? Boolean(current.card_require_ref),
+      phone: body.phone ?? (current.phone || ''),
+      mapLocation: body.mapLocation ?? (current.map_location || ''),
+      webLogoUrl: body.webLogoUrl ?? (current.web_logo_url || ''),
+      appLogoUrl: body.appLogoUrl ?? (current.app_logo_url || ''),
+      backgroundLogoUrl: body.backgroundLogoUrl ?? (current.background_logo_url || ''),
+      setupCompleted: body.setupCompleted ?? Boolean(current.setup_completed),
+    };
+
+    db.prepare(
+      `UPDATE bill_settings
+       SET restaurant_name = ?, invoice_title = ?, address_line = ?, gstin = ?, footer_text = ?,
+           enable_bill_print = ?, enable_coupons = ?, enable_custom_discount = ?,
+           service_charge_bps = ?, takeaway_packaging_cents = ?,
+           default_tax_rate_bps = ?, print_language = ?,
+           upi_vpa = ?, upi_merchant_name = ?, upi_require_ref = ?,
+           card_terminal_mode = ?, card_require_ref = ?,
+           phone = ?, map_location = ?, web_logo_url = ?, app_logo_url = ?, background_logo_url = ?, setup_completed = ?
+       WHERE id = 'default'`
+    ).run(
+      next.restaurantName,
+      next.invoiceTitle,
+      next.addressLine,
+      next.gstin,
+      next.footerText,
+      next.enableBillPrint ? 1 : 0,
+      next.enableCoupons ? 1 : 0,
+      next.enableCustomDiscount ? 1 : 0,
+      Math.max(0, Math.round(next.serviceChargeBps)),
+      Math.max(0, Math.round(next.takeawayPackagingCents)),
+      Math.max(0, Math.round(next.defaultTaxRateBps)),
+      next.printLanguage,
+      next.upiVpa.trim(),
+      next.upiMerchantName.trim(),
+      next.upiRequireRef ? 1 : 0,
+      next.cardTerminalMode,
+      next.cardRequireRef ? 1 : 0,
+      next.phone.trim(),
+      next.mapLocation.trim(),
+      next.webLogoUrl.trim(),
+      next.appLogoUrl.trim(),
+      next.backgroundLogoUrl.trim(),
+      next.setupCompleted ? 1 : 0
+    );
+
+    res.json({ billSettings: next });
+  });
+
+  router.post('/apply-gst', (req, res) => {
+    const taxRateBps = Math.max(0, Math.round(Number((req.body as { taxRateBps?: number }).taxRateBps ?? 500)));
+    db.prepare("UPDATE bill_settings SET default_tax_rate_bps = ? WHERE id = 'default'").run(taxRateBps);
+    const result = db.prepare('UPDATE menu_items SET tax_rate_bps = ?').run(taxRateBps);
+    res.json({ updatedCount: Number(result.changes), taxRateBps });
+  });
+
+  // Tables CRUD
+  router.post('/tables', (req, res) => {
+    const { tableNumber, zone, capacity } = req.body as {
+      tableNumber?: string;
+      zone?: string;
+      capacity?: number;
+    };
+    if (!tableNumber?.trim()) {
+      res.status(400).json({ error: 'tableNumber is required' });
+      return;
+    }
+    const id = `tbl_${crypto.randomUUID().slice(0, 8)}`;
+    db.prepare(
+      'INSERT INTO dining_tables (id, table_number, zone, capacity, status, is_active) VALUES (?, ?, ?, ?, ?, 1)'
+    ).run(id, tableNumber.trim().toUpperCase(), zone?.trim() || 'Main Hall', Number(capacity || 4), 'AVAILABLE');
+
+    const table = db
+      .prepare('SELECT id, table_number as tableNumber, zone, capacity, status, is_active as isActive FROM dining_tables WHERE id = ?')
+      .get(id) as unknown as DiningTable;
+    res.status(201).json({ table: { ...table, isActive: Boolean(table.isActive), activeOrderId: null } });
+  });
+
+  router.patch('/tables/:id', (req, res) => {
+    const id = String(req.params.id);
+    const { tableNumber, zone, capacity, isActive } = req.body as {
+      tableNumber?: string;
+      zone?: string;
+      capacity?: number;
+      isActive?: boolean;
+    };
+    const cur = db.prepare('SELECT * FROM dining_tables WHERE id = ?').get(id) as
+      | { id: string; table_number: string; zone: string; capacity: number; status: string; is_active: number }
+      | undefined;
+    if (!cur) {
+      res.status(404).json({ error: 'Table not found' });
+      return;
+    }
+
+    db.prepare(
+      'UPDATE dining_tables SET table_number = ?, zone = ?, capacity = ?, is_active = ? WHERE id = ?'
+    ).run(
+      tableNumber?.trim().toUpperCase() || cur.table_number,
+      zone?.trim() || cur.zone,
+      capacity ?? cur.capacity,
+      isActive === undefined ? cur.is_active : isActive ? 1 : 0,
+      id
+    );
+
+    const updated = db
+      .prepare('SELECT id, table_number as tableNumber, zone, capacity, status, is_active as isActive FROM dining_tables WHERE id = ?')
+      .get(id) as unknown as DiningTable;
+    res.json({ table: { ...updated, isActive: Boolean(updated.isActive), activeOrderId: null } });
+  });
+
+  router.delete('/tables/:id', (req, res) => {
+    const id = String(req.params.id);
+    db.prepare('UPDATE orders SET table_id = NULL WHERE table_id = ?').run(id);
+    const resDel = db.prepare('DELETE FROM dining_tables WHERE id = ?').run(id);
+    res.json({ deleted: resDel.changes > 0 });
+  });
+
+  // Menu CRUD
+  router.post('/menu', (req, res) => {
+    const { categoryId, name, nameTa, kitchenStation, description, imageUrl, priceCents, taxRateBps, isVeg } =
+      req.body as {
+        categoryId?: string;
+        name?: string;
+        nameTa?: string;
+        kitchenStation?: string;
+        description?: string;
+        imageUrl?: string;
+        priceCents?: number;
+        taxRateBps?: number;
+        isVeg?: boolean;
+      };
+    if (!name?.trim() || !categoryId) {
+      res.status(400).json({ error: 'name and categoryId are required' });
+      return;
+    }
+    const id = `mi_${crypto.randomUUID().slice(0, 8)}`;
+    db.prepare(
+      `INSERT INTO menu_items (id, category_id, name, name_ta, kitchen_station, description, image_url, price_cents, tax_rate_bps, is_veg, is_available, modifiers_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, '[]')`
+    ).run(
+      id,
+      categoryId,
+      name.trim(),
+      nameTa?.trim() || '',
+      kitchenStation?.trim() || 'Main Kitchen',
+      description?.trim() || '',
+      imageUrl?.trim() || 'https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=600',
+      Math.max(0, Math.round(Number(priceCents || 0))),
+      Math.max(0, Math.round(Number(taxRateBps ?? 500))),
+      isVeg === false ? 0 : 1
+    );
+
+    const row = db
+      .prepare('SELECT m.*, c.name as category_name, c.slug as category_slug FROM menu_items m JOIN menu_categories c ON c.id = m.category_id WHERE m.id = ?')
+      .get(id) as Record<string, unknown>;
+    res.status(201).json({
+      item: {
+        id: row.id,
+        categoryId: row.category_id,
+        categoryName: row.category_name,
+        categorySlug: row.category_slug,
+        name: row.name,
+        nameTa: row.name_ta || undefined,
+        kitchenStation: String(row.kitchen_station || 'Main Kitchen'),
+        description: row.description,
+        imageUrl: row.image_url,
+        priceCents: row.price_cents,
+        taxRateBps: row.tax_rate_bps,
+        isVeg: Boolean(row.is_veg),
+        isAvailable: Boolean(row.is_available),
+        modifiers: JSON.parse(String(row.modifiers_json)) as string[],
+      } as MenuItem,
+    });
+  });
+
+  router.patch('/menu/:id', (req, res) => {
+    const id = String(req.params.id);
+    const cur = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    if (!cur) {
+      res.status(404).json({ error: 'Menu item not found' });
+      return;
+    }
+    const body = req.body as Partial<MenuItem>;
+    db.prepare(
+      `UPDATE menu_items
+       SET category_id = ?, name = ?, name_ta = ?, kitchen_station = ?, description = ?, image_url = ?, price_cents = ?, tax_rate_bps = ?, is_veg = ?, is_available = ?
+       WHERE id = ?`
+    ).run(
+      String(body.categoryId ?? cur.category_id),
+      String(body.name?.trim() ?? cur.name),
+      String(body.nameTa?.trim() ?? cur.name_ta ?? ''),
+      String(body.kitchenStation?.trim() ?? cur.kitchen_station ?? 'Main Kitchen'),
+      String(body.description?.trim() ?? cur.description),
+      String(body.imageUrl?.trim() ?? cur.image_url),
+      Number(body.priceCents ?? cur.price_cents),
+      Number(body.taxRateBps ?? cur.tax_rate_bps),
+      body.isVeg === undefined ? Number(cur.is_veg) : body.isVeg ? 1 : 0,
+      body.isAvailable === undefined ? Number(cur.is_available) : body.isAvailable ? 1 : 0,
+      id
+    );
+
+    const row = db
+      .prepare('SELECT m.*, c.name as category_name, c.slug as category_slug FROM menu_items m JOIN menu_categories c ON c.id = m.category_id WHERE m.id = ?')
+      .get(id) as Record<string, unknown>;
+    res.json({
+      item: {
+        id: row.id,
+        categoryId: row.category_id,
+        categoryName: row.category_name,
+        categorySlug: row.category_slug,
+        name: row.name,
+        nameTa: row.name_ta || undefined,
+        kitchenStation: String(row.kitchen_station || 'Main Kitchen'),
+        description: row.description,
+        imageUrl: row.image_url,
+        priceCents: row.price_cents,
+        taxRateBps: row.tax_rate_bps,
+        isVeg: Boolean(row.is_veg),
+        isAvailable: Boolean(row.is_available),
+        modifiers: JSON.parse(String(row.modifiers_json)) as string[],
+      } as MenuItem,
+    });
+  });
+
+  router.delete('/menu/:id', (req, res) => {
+    const id = String(req.params.id);
+    try {
+      const del = db.prepare('DELETE FROM menu_items WHERE id = ?').run(id);
+      res.json({ deleted: del.changes > 0 });
+    } catch {
+      // If referenced by historical order_items, disable instead
+      db.prepare('UPDATE menu_items SET is_available = 0 WHERE id = ?').run(id);
+      res.json({ deleted: true });
+    }
+  });
+
+  // Payment Options
+  router.patch('/payment-options/:id', (req, res) => {
+    const id = String(req.params.id);
+    const cur = db.prepare('SELECT * FROM payment_options WHERE id = ?').get(id) as
+      | { id: string; method: PaymentOption['method']; label: string; icon: string; hint: string; is_enabled: number }
+      | undefined;
+    if (!cur) {
+      res.status(404).json({ error: 'Payment option not found' });
+      return;
+    }
+    const body = req.body as Partial<PaymentOption>;
+    const next = {
+      label: body.label?.trim() || cur.label,
+      icon: body.icon?.trim() || cur.icon,
+      hint: body.hint?.trim() || cur.hint,
+      isEnabled: body.isEnabled === undefined ? Boolean(cur.is_enabled) : body.isEnabled,
+    };
+    db.prepare('UPDATE payment_options SET label = ?, icon = ?, hint = ?, is_enabled = ? WHERE id = ?').run(
+      next.label,
+      next.icon,
+      next.hint,
+      next.isEnabled ? 1 : 0,
+      id
+    );
+    res.json({
+      paymentOption: { id: cur.id, method: cur.method, ...next },
+    });
+  });
+
+  // Coupons CRUD
+  router.post('/coupons', (req, res) => {
+    const { code, discountType, value } = req.body as {
+      code?: string;
+      discountType?: 'PERCENT' | 'FLAT';
+      value?: number;
+    };
+    if (!code?.trim() || !discountType || !value) {
+      res.status(400).json({ error: 'code, discountType, and value are required' });
+      return;
+    }
+    const id = `cpn_${crypto.randomUUID().slice(0, 8)}`;
+    const normalized = code.trim().toUpperCase();
+    db.prepare('INSERT INTO coupons (id, code, discount_type, value, is_enabled) VALUES (?, ?, ?, ?, 1)').run(
+      id,
+      normalized,
+      discountType,
+      Math.round(Number(value))
+    );
+    res.status(201).json({
+      coupon: { id, code: normalized, discountType, value: Math.round(Number(value)), isEnabled: true } satisfies Coupon,
+    });
+  });
+
+  router.patch('/coupons/:id', (req, res) => {
+    const id = String(req.params.id);
+    const cur = db.prepare('SELECT * FROM coupons WHERE id = ?').get(id) as
+      | { id: string; code: string; discount_type: 'PERCENT' | 'FLAT'; value: number; is_enabled: number }
+      | undefined;
+    if (!cur) {
+      res.status(404).json({ error: 'Coupon not found' });
+      return;
+    }
+    const body = req.body as Partial<Coupon>;
+    const next: Coupon = {
+      id: cur.id,
+      code: body.code?.trim().toUpperCase() || cur.code,
+      discountType: body.discountType || cur.discount_type,
+      value: body.value ?? cur.value,
+      isEnabled: body.isEnabled === undefined ? Boolean(cur.is_enabled) : body.isEnabled,
+    };
+    db.prepare('UPDATE coupons SET code = ?, discount_type = ?, value = ?, is_enabled = ? WHERE id = ?').run(
+      next.code,
+      next.discountType,
+      next.value,
+      next.isEnabled ? 1 : 0,
+      id
+    );
+    res.json({ coupon: next });
+  });
+
+  router.delete('/coupons/:id', (req, res) => {
+    const id = String(req.params.id);
+    const del = db.prepare('DELETE FROM coupons WHERE id = ?').run(id);
+    res.json({ deleted: del.changes > 0 });
+  });
+
+  // Staff / User Database & Payroll
+  router.get('/staff', (_req, res) => {
+    const rows = db
+      .prepare(
+        `SELECT id, email, name, role, phone, aadhar_number, address, emergency_contact,
+                joining_date, base_salary_cents, bank_account, is_active, created_at
+         FROM staff_users ORDER BY created_at ASC`
+      )
+      .all() as {
+      id: string;
+      email: string;
+      name: string;
+      role: StaffRole;
+      phone: string;
+      aadhar_number: string;
+      address: string;
+      emergency_contact: string;
+      joining_date: string;
+      base_salary_cents: number;
+      bank_account: string;
+      is_active: number;
+      created_at: string;
+    }[];
+
+    const staff: StaffUser[] = rows.map((r) => ({
+      id: r.id,
+      email: r.email,
+      name: r.name,
+      role: r.role,
+      phone: r.phone || '',
+      aadharNumber: r.aadhar_number || '',
+      address: r.address || '',
+      emergencyContact: r.emergency_contact || '',
+      joiningDate: r.joining_date || '',
+      baseSalaryCents: r.base_salary_cents || 0,
+      bankAccount: r.bank_account || '',
+      isActive: Boolean(r.is_active),
+      createdAt: r.created_at,
+    }));
+
+    res.json({ staff });
+  });
+
+  router.post('/staff', (req, res) => {
+    const body = req.body as {
+      name?: string;
+      email?: string;
+      password?: string;
+      role?: StaffRole;
+      phone?: string;
+      aadharNumber?: string;
+      address?: string;
+      emergencyContact?: string;
+      joiningDate?: string;
+      baseSalaryCents?: number;
+      bankAccount?: string;
+    };
+
+    const aadharClean = (body.aadharNumber || '').replace(/\s+/g, '');
+    if (!body.name?.trim() || !body.email?.trim() || !/^\d{12}$/.test(aadharClean)) {
+      res.status(400).json({ error: 'Name, email, and a valid 12-digit Aadhar number are required' });
+      return;
+    }
+
+    const normalizedEmail = body.email.trim().toLowerCase();
+    const exists = db.prepare('SELECT id FROM staff_users WHERE email = ?').get(normalizedEmail);
+    if (exists) {
+      res.status(409).json({ error: 'A staff user with this email already exists' });
+      return;
+    }
+
+    const id = `stf_${crypto.randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+    const formattedAadhar = aadharClean.replace(/(\d{4})(\d{4})(\d{4})/, '$1 $2 $3');
+
+    db.prepare(
+      `INSERT INTO staff_users (
+        id, email, password_hash, name, role, phone, aadhar_number, address,
+        emergency_contact, joining_date, base_salary_cents, bank_account, is_active, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+    ).run(
+      id,
+      normalizedEmail,
+      hashPassword(body.password || 'Demo1234!'),
+      body.name.trim(),
+      body.role || 'WAITER',
+      (body.phone || '').trim(),
+      formattedAadhar,
+      (body.address || '').trim(),
+      (body.emergencyContact || '').trim(),
+      body.joiningDate || now.slice(0, 10),
+      Math.max(0, Math.round(Number(body.baseSalaryCents || 0))),
+      (body.bankAccount || '').trim(),
+      now
+    );
+
+    res.status(201).json({
+      staff: {
+        id,
+        email: normalizedEmail,
+        name: body.name.trim(),
+        role: body.role || 'WAITER',
+        phone: (body.phone || '').trim(),
+        aadharNumber: formattedAadhar,
+        address: (body.address || '').trim(),
+        emergencyContact: (body.emergencyContact || '').trim(),
+        joiningDate: body.joiningDate || now.slice(0, 10),
+        baseSalaryCents: Math.max(0, Math.round(Number(body.baseSalaryCents || 0))),
+        bankAccount: (body.bankAccount || '').trim(),
+        isActive: true,
+        createdAt: now,
+      } satisfies StaffUser,
+    });
+  });
+
+  router.patch('/staff/:id', (req, res) => {
+    const id = String(req.params.id);
+    const cur = db.prepare('SELECT * FROM staff_users WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    if (!cur) {
+      res.status(404).json({ error: 'Staff user not found' });
+      return;
+    }
+    const body = req.body as Partial<StaffUser>;
+    db.prepare(
+      `UPDATE staff_users
+       SET name = ?, role = ?, phone = ?, aadhar_number = ?, address = ?, emergency_contact = ?,
+           joining_date = ?, base_salary_cents = ?, bank_account = ?, is_active = ?
+       WHERE id = ?`
+    ).run(
+      String(body.name?.trim() ?? cur.name),
+      String(body.role ?? cur.role),
+      String(body.phone?.trim() ?? cur.phone ?? ''),
+      String(body.aadharNumber?.trim() ?? cur.aadhar_number ?? ''),
+      String(body.address?.trim() ?? cur.address ?? ''),
+      String(body.emergencyContact?.trim() ?? cur.emergency_contact ?? ''),
+      String(body.joiningDate ?? cur.joining_date ?? ''),
+      Number(body.baseSalaryCents ?? cur.base_salary_cents ?? 0),
+      String(body.bankAccount?.trim() ?? cur.bank_account ?? ''),
+      body.isActive === undefined ? Number(cur.is_active ?? 1) : body.isActive ? 1 : 0,
+      id
+    );
+
+    const updated = db.prepare('SELECT * FROM staff_users WHERE id = ?').get(id) as Record<string, unknown>;
+    res.json({
+      staff: {
+        id: String(updated.id),
+        email: String(updated.email),
+        name: String(updated.name),
+        role: updated.role as StaffRole,
+        phone: String(updated.phone || ''),
+        aadharNumber: String(updated.aadhar_number || ''),
+        address: String(updated.address || ''),
+        emergencyContact: String(updated.emergency_contact || ''),
+        joiningDate: String(updated.joining_date || ''),
+        baseSalaryCents: Number(updated.base_salary_cents || 0),
+        bankAccount: String(updated.bank_account || ''),
+        isActive: Boolean(updated.is_active),
+        createdAt: String(updated.created_at),
+      } satisfies StaffUser,
+    });
+  });
+
+  router.delete('/staff/:id', (req, res) => {
+    const id = String(req.params.id);
+    db.prepare('UPDATE orders SET staff_id = NULL WHERE staff_id = ?').run(id);
+    const del = db.prepare('DELETE FROM staff_users WHERE id = ?').run(id);
+    res.json({ deleted: del.changes > 0 });
+  });
+
+  router.get('/payroll', (req, res) => {
+    const month = typeof req.query.month === 'string' ? req.query.month.trim() : '';
+    const where = month ? 'WHERE p.pay_month = ?' : '';
+    const params = month ? [month] : [];
+    const rows = db
+      .prepare(
+        `SELECT p.*, s.name as staff_name, s.role as staff_role, s.aadhar_number
+         FROM staff_payroll p
+         JOIN staff_users s ON s.id = p.staff_id
+         ${where}
+         ORDER BY p.created_at DESC`
+      )
+      .all(...params) as {
+      id: string;
+      staff_id: string;
+      staff_name: string;
+      staff_role: StaffRole;
+      aadhar_number: string;
+      pay_month: string;
+      days_worked: number;
+      base_salary_cents: number;
+      bonus_cents: number;
+      deductions_cents: number;
+      net_pay_cents: number;
+      payment_mode: 'BANK' | 'UPI' | 'CASH';
+      status: 'PENDING' | 'PAID';
+      paid_at: string | null;
+      notes: string;
+      created_at: string;
+    }[];
+
+    const payroll: StaffPayrollRecord[] = rows.map((r) => ({
+      id: r.id,
+      staffId: r.staff_id,
+      staffName: r.staff_name,
+      staffRole: r.staff_role,
+      aadharNumber: r.aadhar_number || '',
+      payMonth: r.pay_month,
+      daysWorked: r.days_worked,
+      baseSalaryCents: r.base_salary_cents,
+      bonusCents: r.bonus_cents,
+      deductionsCents: r.deductions_cents,
+      netPayCents: r.net_pay_cents,
+      paymentMode: r.payment_mode,
+      status: r.status,
+      paidAt: r.paid_at,
+      notes: r.notes || '',
+      createdAt: r.created_at,
+    }));
+
+    res.json({ payroll });
+  });
+
+  router.post('/payroll', (req, res) => {
+    const body = req.body as {
+      staffId?: string;
+      payMonth?: string;
+      daysWorked?: number;
+      bonusCents?: number;
+      deductionsCents?: number;
+      paymentMode?: 'BANK' | 'UPI' | 'CASH';
+      notes?: string;
+    };
+
+    if (!body.staffId || !body.payMonth?.trim()) {
+      res.status(400).json({ error: 'staffId and payMonth (YYYY-MM) are required' });
+      return;
+    }
+
+    const staff = db
+      .prepare('SELECT id, name, role, aadhar_number, base_salary_cents FROM staff_users WHERE id = ?')
+      .get(body.staffId) as
+      | { id: string; name: string; role: StaffRole; aadhar_number: string; base_salary_cents: number }
+      | undefined;
+
+    if (!staff) {
+      res.status(404).json({ error: 'Staff user not found' });
+      return;
+    }
+
+    const daysWorked = Math.max(0, Math.min(31, Math.round(Number(body.daysWorked ?? 30))));
+    const proRatedBase = Math.round((staff.base_salary_cents * daysWorked) / 30);
+    const bonusCents = Math.max(0, Math.round(Number(body.bonusCents || 0)));
+    const deductionsCents = Math.max(0, Math.round(Number(body.deductionsCents || 0)));
+    const netPayCents = Math.max(0, proRatedBase + bonusCents - deductionsCents);
+    const id = `payr_${crypto.randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+
+    db.prepare(
+      `INSERT INTO staff_payroll (
+        id, staff_id, pay_month, days_worked, base_salary_cents, bonus_cents,
+        deductions_cents, net_pay_cents, payment_mode, status, notes, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`
+    ).run(
+      id,
+      staff.id,
+      body.payMonth.trim(),
+      daysWorked,
+      proRatedBase,
+      bonusCents,
+      deductionsCents,
+      netPayCents,
+      body.paymentMode || 'UPI',
+      (body.notes || '').trim(),
+      now
+    );
+
+    res.status(201).json({
+      record: {
+        id,
+        staffId: staff.id,
+        staffName: staff.name,
+        staffRole: staff.role,
+        aadharNumber: staff.aadhar_number || '',
+        payMonth: body.payMonth.trim(),
+        daysWorked,
+        baseSalaryCents: proRatedBase,
+        bonusCents,
+        deductionsCents,
+        netPayCents,
+        paymentMode: body.paymentMode || 'UPI',
+        status: 'PENDING',
+        paidAt: null,
+        notes: (body.notes || '').trim(),
+        createdAt: now,
+      } satisfies StaffPayrollRecord,
+    });
+  });
+
+  router.patch('/payroll/:id/pay', (req, res) => {
+    const id = String(req.params.id);
+    const now = new Date().toISOString();
+    const upd = db
+      .prepare("UPDATE staff_payroll SET status = 'PAID', paid_at = ? WHERE id = ?")
+      .run(now, id);
+    if (upd.changes === 0) {
+      res.status(404).json({ error: 'Payroll record not found' });
+      return;
+    }
+
+    const r = db
+      .prepare(
+        `SELECT p.*, s.name as staff_name, s.role as staff_role, s.aadhar_number
+         FROM staff_payroll p JOIN staff_users s ON s.id = p.staff_id WHERE p.id = ?`
+      )
+      .get(id) as Record<string, unknown>;
+
+    res.json({
+      record: {
+        id: String(r.id),
+        staffId: String(r.staff_id),
+        staffName: String(r.staff_name),
+        staffRole: r.staff_role as StaffRole,
+        aadharNumber: String(r.aadhar_number || ''),
+        payMonth: String(r.pay_month),
+        daysWorked: Number(r.days_worked),
+        baseSalaryCents: Number(r.base_salary_cents),
+        bonusCents: Number(r.bonus_cents),
+        deductionsCents: Number(r.deductions_cents),
+        netPayCents: Number(r.net_pay_cents),
+        paymentMode: r.payment_mode as 'BANK' | 'UPI' | 'CASH',
+        status: r.status as 'PENDING' | 'PAID',
+        paidAt: r.paid_at ? String(r.paid_at) : null,
+        notes: String(r.notes || ''),
+        createdAt: String(r.created_at),
+      } satisfies StaffPayrollRecord,
+    });
+  });
+
+  return router;
+}

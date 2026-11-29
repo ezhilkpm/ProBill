@@ -1,0 +1,536 @@
+'use client';
+
+import Link from 'next/link';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  formatCurrency,
+  type DiningTable,
+  type MenuCategory,
+  type MenuItem,
+  type RestaurantOrder,
+} from '@amazon-model/shared';
+import { PrintableReceipt } from '@/components/PrintableReceipt';
+import { usePosStore } from '@/lib/store';
+
+export default function PosTerminalPage() {
+  const { api } = usePosStore();
+  const [tables, setTables] = useState<DiningTable[]>([]);
+  const [takeawayOrders, setTakeawayOrders] = useState<RestaurantOrder[]>([]);
+  const [categories, setCategories] = useState<MenuCategory[]>([]);
+  const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
+  const [selectedCategory, setSelectedCategory] = useState('');
+  const [search, setSearch] = useState('');
+  const [activeOrder, setActiveOrder] = useState<RestaurantOrder | null>(null);
+  const [kitchenNote, setKitchenNote] = useState('');
+  const [transferTarget, setTransferTarget] = useState('');
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const loadTables = useCallback(async () => {
+    const [tRes, oRes] = await Promise.all([api.getTables(), api.getOrders()]);
+    setTables(tRes.tables);
+    setTakeawayOrders(
+      oRes.orders.filter(
+        (o) => o.orderType === 'TAKEAWAY' && o.status !== 'PAID' && o.status !== 'CANCELLED'
+      )
+    );
+  }, [api]);
+
+  const loadMenu = useCallback(async () => {
+    const mRes = await api.getMenu({
+      q: search.trim() || undefined,
+      category: selectedCategory || undefined,
+    });
+    setCategories(mRes.categories);
+    setMenuItems(mRes.items);
+  }, [api, search, selectedCategory]);
+
+  useEffect(() => {
+    void loadTables();
+  }, [loadTables]);
+
+  useEffect(() => {
+    if (activeOrder) {
+      void loadMenu();
+    }
+  }, [activeOrder, loadMenu]);
+
+  const openTable = async (table: DiningTable) => {
+    setStatusMsg(null);
+    setErrorMsg(null);
+    const { order } = await api.createOrder({ tableId: table.id, orderType: 'DINE_IN' });
+    setActiveOrder(order);
+    await loadTables();
+  };
+
+  const openTakeaway = async () => {
+    setStatusMsg(null);
+    setErrorMsg(null);
+    const { order } = await api.createOrder({ tableId: null, orderType: 'TAKEAWAY' });
+    setActiveOrder(order);
+    await loadTables();
+  };
+
+  const openExistingTakeaway = (order: RestaurantOrder) => {
+    setStatusMsg(null);
+    setErrorMsg(null);
+    setActiveOrder(order);
+  };
+
+  const backToTables = async () => {
+    setActiveOrder(null);
+    setStatusMsg(null);
+    setErrorMsg(null);
+    await loadTables();
+  };
+
+  const addItem = async (item: MenuItem, modifierNote?: string) => {
+    if (!activeOrder) return;
+    setErrorMsg(null);
+    const notes = modifierNote || kitchenNote.trim() || undefined;
+    const { order } = await api.addOrderItem(activeOrder.id, { menuItemId: item.id, quantity: 1, notes });
+    setActiveOrder(order);
+    if (!modifierNote && kitchenNote) setKitchenNote('');
+  };
+
+  const handleTransferTable = async () => {
+    if (!activeOrder || !transferTarget) return;
+    setErrorMsg(null);
+    try {
+      const { order } = await api.transferTable(activeOrder.id, transferTarget);
+      setActiveOrder(order);
+      setTransferTarget('');
+      setStatusMsg(`Order transferred to Table ${order.tableNumber}!`);
+      await loadTables();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Transfer failed');
+    }
+  };
+
+  const handleCancelOrder = async () => {
+    if (!activeOrder) return;
+    const reason = prompt('Reason for cancelling/voiding this order:', 'Guest cancelled');
+    if (reason === null) return;
+    await api.cancelOrder(activeOrder.id, reason);
+    await backToTables();
+  };
+
+  const updateQty = async (itemId: string, qty: number) => {
+    if (!activeOrder) return;
+    const { order } = await api.updateOrderItemQty(activeOrder.id, itemId, qty);
+    setActiveOrder(order);
+  };
+
+  const fireKot = async () => {
+    if (!activeOrder) return;
+    setErrorMsg(null);
+    const { order, firedCount } = await api.fireKot(activeOrder.id);
+    setActiveOrder(order);
+    setStatusMsg(
+      firedCount > 0 ? `Sent ${firedCount} item(s) to Kitchen!` : 'All items are already sent to Kitchen.'
+    );
+    await loadTables();
+  };
+
+  const sendToBiller = async () => {
+    if (!activeOrder) return;
+    setErrorMsg(null);
+    const { order } = await api.sendToBiller(activeOrder.id);
+    setActiveOrder(order);
+    setStatusMsg(`Order ${order.billNumber} sent to Biller! Open the Biller tab to collect payment & print.`);
+    await loadTables();
+  };
+
+  // STEP 1: Tables Only View
+  if (!activeOrder) {
+    return (
+      <section className="card no-print" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <h1 style={{ margin: 0, fontSize: 24 }}>Select a Dining Table</h1>
+            <p style={{ margin: '4px 0 0', color: 'var(--amz-muted)', fontSize: 14 }}>
+              Choose a table to open the menu, send orders to Kitchen, or send the final bill to the Biller menu.
+            </p>
+          </div>
+          <button onClick={openTakeaway} className="btn btn-primary">
+            + New Takeaway Order
+          </button>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))', gap: 14 }}>
+          {tables.map((t) => {
+            const bg =
+              t.status === 'BILLED' ? '#e8f0fe' : t.status === 'OCCUPIED' ? '#fff4e5' : '#f7fafa';
+            const border =
+              t.status === 'BILLED'
+                ? '2px solid #1a73e8'
+                : t.status === 'OCCUPIED'
+                  ? '2px solid #f08804'
+                  : '1px solid var(--amz-border)';
+            const statusColor =
+              t.status === 'BILLED' ? '#1a73e8' : t.status === 'OCCUPIED' ? '#b12704' : '#007600';
+
+            return (
+              <button
+                key={t.id}
+                onClick={() => openTable(t)}
+                style={{
+                  background: bg,
+                  border,
+                  borderRadius: 10,
+                  padding: 18,
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div style={{ fontWeight: 800, fontSize: 24 }}>{t.tableNumber}</div>
+                <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
+                  {t.zone} · {t.capacity} Seats
+                </div>
+                <div style={{ marginTop: 8, fontSize: 12, fontWeight: 800, color: statusColor }}>
+                  {t.status === 'BILLED' ? 'AT BILLER' : t.status}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        <div style={{ borderTop: '1px solid var(--amz-border)', paddingTop: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h2 style={{ margin: 0, fontSize: 19 }}>🥡 Takeaway Tables (Active Tokens: {takeawayOrders.length})</h2>
+          </div>
+          {takeawayOrders.length === 0 ? (
+            <div style={{ color: 'var(--amz-muted)', fontSize: 13 }}>
+              No active takeaway tokens. Click <strong>+ New Takeaway Order</strong> above to issue a token.
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(185px, 1fr))', gap: 12 }}>
+              {takeawayOrders.map((o) => (
+                <button
+                  key={o.id}
+                  onClick={() => openExistingTakeaway(o)}
+                  style={{
+                    background: o.status === 'BILLED' ? '#e8f0fe' : '#fff8e1',
+                    border: o.status === 'BILLED' ? '2px solid #1a73e8' : '2px solid #f08804',
+                    borderRadius: 10,
+                    padding: 16,
+                    cursor: 'pointer',
+                    textAlign: 'left',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                  }}
+                >
+                  <div style={{ fontWeight: 800, fontSize: 22 }}>{o.tokenNumber || 'TAKEAWAY'}</div>
+                  <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                    {o.billNumber} · {o.items.length} item(s)
+                  </div>
+                  <div style={{ fontWeight: 800, fontSize: 15, marginTop: 4 }}>{formatCurrency(o.totalCents)}</div>
+                  <div style={{ fontSize: 11, fontWeight: 800, color: o.status === 'BILLED' ? '#1a73e8' : '#b12704' }}>
+                    {o.status === 'BILLED' ? 'AT BILLER' : o.status}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
+
+  // STEP 2: Table Selected -> Menu with Images + Order & Kitchen + Send to Biller
+  return (
+    <>
+      <PrintableReceipt order={activeOrder} />
+
+      <div className="no-print" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+          <button onClick={backToTables} className="btn btn-secondary">
+            ← Back to Tables
+          </button>
+          <div style={{ fontSize: 14, fontWeight: 700 }}>
+            {activeOrder.tableNumber
+              ? `Table ${activeOrder.tableNumber}`
+              : `Takeaway ${activeOrder.tokenNumber || ''}`}{' '}
+            · {activeOrder.billNumber} · Status: <span style={{ color: '#007185' }}>{activeOrder.status}</span>
+          </div>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: 18, alignItems: 'start' }}>
+          <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                className="input"
+                style={{ flex: 1, minWidth: 160 }}
+                placeholder="Search dishes, biryani, drinks..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              <input
+                className="input"
+                style={{ flex: 1, minWidth: 160 }}
+                placeholder="Kitchen note (e.g. Less Spicy, No Onion)"
+                value={kitchenNote}
+                onChange={(e) => setKitchenNote(e.target.value)}
+              />
+              <button
+                onClick={() => setSelectedCategory('')}
+                className={`btn ${!selectedCategory ? 'btn-primary' : 'btn-secondary'}`}
+              >
+                All
+              </button>
+              {categories.map((c) => (
+                <button
+                  key={c.id}
+                  onClick={() => setSelectedCategory(c.slug)}
+                  className={`btn ${selectedCategory === c.slug ? 'btn-primary' : 'btn-secondary'}`}
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 12 }}>
+              {menuItems.map((item) => (
+                <div
+                  key={item.id}
+                  style={{
+                    background: '#fff',
+                    border: '1px solid var(--amz-border)',
+                    borderRadius: 10,
+                    overflow: 'hidden',
+                    opacity: item.isAvailable ? 1 : 0.5,
+                    display: 'flex',
+                    flexDirection: 'column',
+                  }}
+                >
+                  <button
+                    onClick={() => addItem(item)}
+                    disabled={!item.isAvailable || activeOrder.status === 'PAID'}
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      padding: 0,
+                      textAlign: 'left',
+                      cursor: item.isAvailable && activeOrder.status !== 'PAID' ? 'pointer' : 'not-allowed',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      flex: 1,
+                    }}
+                  >
+                    <img
+                      src={item.imageUrl}
+                      alt={item.name}
+                      style={{ width: '100%', height: 130, objectFit: 'cover', background: '#f7f7f7' }}
+                    />
+                    <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11 }}>
+                        <span style={{ fontWeight: 700, color: item.isVeg ? '#007600' : '#b12704' }}>
+                          {item.isVeg ? '● VEG' : '▲ NON-VEG'}
+                        </span>
+                        <span style={{ color: 'var(--amz-muted)' }}>GST {(item.taxRateBps / 100).toFixed(0)}%</span>
+                      </div>
+                      <div style={{ fontWeight: 700, fontSize: 14 }}>{item.name}</div>
+                      <div style={{ fontWeight: 800, fontSize: 16, marginTop: 'auto' }}>
+                        {formatCurrency(item.priceCents)}
+                      </div>
+                    </div>
+                  </button>
+                  {item.modifiers.length > 0 && activeOrder.status !== 'PAID' && item.isAvailable && (
+                    <div style={{ padding: '0 10px 10px', display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                      {item.modifiers.map((mod) => (
+                        <button
+                          key={mod}
+                          onClick={() => addItem(item, mod)}
+                          style={{
+                            fontSize: 10,
+                            padding: '3px 6px',
+                            borderRadius: 4,
+                            border: '1px solid var(--amz-border)',
+                            background: '#f7fafa',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          + {mod}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <aside className="card" style={{ position: 'sticky', top: 72, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--amz-border)', paddingBottom: 10 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 18 }}>
+                  {activeOrder.billNumber} ({activeOrder.tableNumber || 'Takeaway'})
+                </h2>
+                <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                  {activeOrder.status === 'SERVED'
+                    ? 'Served — Add/update items or send to Biller'
+                    : `Status: ${activeOrder.status}`}
+                </div>
+              </div>
+              <button onClick={() => window.print()} className="btn btn-secondary" style={{ padding: '5px 10px', fontSize: 12 }}>
+                Print Receipt
+              </button>
+            </div>
+
+            {statusMsg && (
+              <div style={{ background: '#e6f4ea', color: '#007600', padding: '8px 10px', borderRadius: 6, fontSize: 13, fontWeight: 600 }}>
+                {statusMsg}
+              </div>
+            )}
+            {errorMsg && (
+              <div style={{ background: '#fce8e6', color: '#b12704', padding: '8px 10px', borderRadius: 6, fontSize: 13, fontWeight: 600 }}>
+                {errorMsg}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 280, overflowY: 'auto' }}>
+              {activeOrder.items.length === 0 ? (
+                <div style={{ color: 'var(--amz-muted)', fontSize: 13 }}>Tap menu items to add to this order.</div>
+              ) : (
+                activeOrder.items.map((oi) => (
+                  <div
+                    key={oi.id}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 8,
+                      borderBottom: '1px solid #f0f0f0',
+                      paddingBottom: 6,
+                    }}
+                  >
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>
+                        {oi.itemName}{' '}
+                        <span style={{ fontSize: 11, color: oi.kotSent ? '#007185' : '#b12704' }}>
+                          {oi.kotSent ? `[${oi.kotStatus}]` : '[NEW]'}
+                        </span>
+                      </div>
+                      {oi.notes ? (
+                        <div style={{ fontSize: 11, color: '#b12704' }}>Note: {oi.notes}</div>
+                      ) : null}
+                      <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                        {formatCurrency(oi.unitPriceCents)} × {oi.quantity}
+                      </div>
+                    </div>
+
+                    {activeOrder.status !== 'PAID' && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <button onClick={() => updateQty(oi.id, oi.quantity - 1)} className="btn btn-secondary" style={{ padding: '2px 8px' }}>
+                          -
+                        </button>
+                        <span style={{ fontWeight: 700, minWidth: 18, textAlign: 'center' }}>{oi.quantity}</span>
+                        <button onClick={() => updateQty(oi.id, oi.quantity + 1)} className="btn btn-secondary" style={{ padding: '2px 8px' }}>
+                          +
+                        </button>
+                      </div>
+                    )}
+
+                    <div style={{ fontWeight: 700, minWidth: 68, textAlign: 'right' }}>
+                      {formatCurrency(oi.unitPriceCents * oi.quantity)}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div style={{ borderTop: '1px solid var(--amz-border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span>Subtotal</span>
+                <span>{formatCurrency(activeOrder.subtotalCents)}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span>GST Tax</span>
+                <span>{formatCurrency(activeOrder.taxCents)}</span>
+              </div>
+              {activeOrder.serviceChargeCents > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Service Charge</span>
+                  <span>{formatCurrency(activeOrder.serviceChargeCents)}</span>
+                </div>
+              )}
+              {activeOrder.packagingChargeCents > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Packaging Charge</span>
+                  <span>{formatCurrency(activeOrder.packagingChargeCents)}</span>
+                </div>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 20, fontWeight: 800, marginTop: 4 }}>
+                <span>Total</span>
+                <span>{formatCurrency(activeOrder.totalCents)}</span>
+              </div>
+            </div>
+
+            {activeOrder.status !== 'PAID' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <button
+                  onClick={fireKot}
+                  disabled={activeOrder.items.length === 0}
+                  className="btn btn-primary"
+                  style={{ width: '100%' }}
+                >
+                  Send to Kitchen (Fire KOT)
+                </button>
+                <button
+                  onClick={sendToBiller}
+                  disabled={activeOrder.items.length === 0 || activeOrder.status === 'BILLED'}
+                  className="btn btn-buy"
+                  style={{ width: '100%' }}
+                >
+                  {activeOrder.status === 'BILLED' ? 'Sent to Biller Desk' : 'Send to Biller'}
+                </button>
+                {activeOrder.status === 'BILLED' && (
+                  <Link href="/biller" className="btn btn-secondary" style={{ width: '100%' }}>
+                    Go to Biller Menu →
+                  </Link>
+                )}
+
+                <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                  <select
+                    className="input"
+                    value={transferTarget}
+                    onChange={(e) => setTransferTarget(e.target.value)}
+                  >
+                    <option value="">Transfer Table...</option>
+                    {tables
+                      .filter((t) => t.status === 'AVAILABLE' && t.id !== activeOrder.tableId)
+                      .map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.tableNumber} ({t.zone})
+                        </option>
+                      ))}
+                  </select>
+                  <button
+                    onClick={handleTransferTable}
+                    disabled={!transferTarget}
+                    className="btn btn-secondary"
+                    style={{ whiteSpace: 'nowrap', fontSize: 12 }}
+                  >
+                    Move
+                  </button>
+                </div>
+
+                <button
+                  onClick={handleCancelOrder}
+                  className="btn btn-secondary"
+                  style={{ width: '100%', color: '#b12704', fontSize: 12 }}
+                >
+                  Void / Cancel Order
+                </button>
+              </div>
+            )}
+          </aside>
+        </div>
+      </div>
+    </>
+  );
+}

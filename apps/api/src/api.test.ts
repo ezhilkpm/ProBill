@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { after, before, describe, it } from 'node:test';
+import { RestaurantApiClient } from '@amazon-model/shared';
+import { createApp } from './app.js';
+import { initDatabase } from './db.js';
+
+let baseUrl = '';
+let server: ReturnType<ReturnType<typeof createApp>['listen']>;
+
+before(async () => {
+  const db = initDatabase(':memory:');
+  const app = createApp(db);
+  await new Promise<void>((resolve) => {
+    server = app.listen(0, () => {
+      const addr = server.address() as AddressInfo;
+      baseUrl = `http://127.0.0.1:${addr.port}`;
+      resolve();
+    });
+  });
+});
+
+after(async () => {
+  await new Promise<void>((resolve, reject) => {
+    server.close((err) => (err ? reject(err) : resolve()));
+  });
+});
+
+describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
+  it('runs full Table -> Menu -> Kitchen -> Served -> Add Item -> Send to Biller -> Coupon & Split Payment flow', async () => {
+    let token: string | null = null;
+    const client = new RestaurantApiClient({ baseUrl, getToken: () => token });
+
+    const auth = await client.login({ email: 'waiter@bistro-pos.dev', password: 'Demo1234!' });
+    token = auth.token;
+    assert.equal(auth.user.role, 'WAITER');
+
+    const { items: menuItems } = await client.getMenu();
+    assert.ok(menuItems.every((m) => Boolean(m.imageUrl)));
+
+    const { order: opened } = await client.createOrder({ tableId: 'tbl_1', orderType: 'DINE_IN' });
+    await client.addOrderItem(opened.id, { menuItemId: 'mi_1', quantity: 1 });
+    await client.fireKot(opened.id);
+
+    // Step-by-step KDS: KOT_SENT -> PREPARING -> READY -> SERVED
+    const { order: prep } = await client.updateKotStatus(opened.id, 'PREPARING');
+    assert.equal(prep.status, 'PREPARING');
+    assert.ok(prep.preparingAt);
+    const { order: ready } = await client.updateKotStatus(opened.id, 'READY');
+    assert.equal(ready.status, 'READY');
+    const { order: served } = await client.updateKotStatus(opened.id, 'SERVED');
+    assert.equal(served.status, 'SERVED');
+    assert.ok(served.servedAt);
+
+    // Once SERVED, cannot move back to PREPARING
+    await assert.rejects(() => client.updateKotStatus(opened.id, 'PREPARING'));
+
+    // User adds another item with kitchen note after first course is served -> re-enters KDS cycle via per-dish endpoint
+    const { order: withDrink } = await client.addOrderItem(opened.id, { menuItemId: 'mi_7', quantity: 1, notes: 'Less Ice' });
+    const drinkItem = withDrink.items.find((i) => i.menuItemId === 'mi_7')!;
+    const { firedCount, order: refired } = await client.fireKot(opened.id);
+    assert.equal(firedCount, 1);
+    assert.equal(refired.status, 'KOT_SENT');
+    await client.updateItemKotStatus(opened.id, drinkItem.id, 'PREPARING');
+    await client.updateItemKotStatus(opened.id, drinkItem.id, 'READY');
+    const { order: reServed } = await client.updateItemKotStatus(opened.id, drinkItem.id, 'SERVED');
+    assert.equal(reServed.status, 'SERVED');
+    await assert.rejects(() => client.updateItemKotStatus(opened.id, drinkItem.id, 'PREPARING'));
+
+    // Transfer table T1 -> T2 and save customer info
+    const { order: transferred } = await client.transferTable(opened.id, 'tbl_2');
+    assert.equal(transferred.tableNumber, 'T2');
+    const { order: withCustomer } = await client.updateCustomerInfo(opened.id, {
+      customerName: 'Rohan',
+      customerPhone: '9876543210',
+    });
+    assert.equal(withCustomer.customerName, 'Rohan');
+
+    // Send to biller
+    const { order: billed } = await client.sendToBiller(opened.id);
+    assert.equal(billed.status, 'BILLED');
+
+    // Apply coupon WELCOME10 (10% off subtotal)
+    const { order: discounted } = await client.applyDiscount(opened.id, { couponCode: 'WELCOME10' });
+    assert.equal(discounted.couponCode, 'WELCOME10');
+    assert.ok(discounted.discountCents > 0);
+
+    // Settle with UPI + Cash + Online split
+    const total = discounted.totalCents;
+    const upi = Math.floor(total / 2);
+    const online = total - upi;
+    const settled = await client.settleOrder(opened.id, {
+      idempotencyKey: 'settle_inr_001',
+      payments: [
+        { method: 'UPI', amountCents: upi },
+        { method: 'ONLINE', amountCents: online },
+      ],
+    });
+    assert.equal(settled.order.status, 'PAID');
+    assert.equal(settled.order.payments.length, 2);
+
+    const { report } = await client.getDailyReport();
+    assert.equal(report.paidBillsCount, 1);
+    assert.equal(report.byPaymentMethod.UPI, upi);
+    assert.equal(report.byPaymentMethod.ONLINE, online);
+
+    // Staff User Database (with Aadhar & Joining Date) + Payroll
+    const { staff: newStaff } = await client.createStaff({
+      name: 'Karthik Raj',
+      email: 'karthik@bistro-pos.dev',
+      role: 'CHEF',
+      phone: '9876540011',
+      aadharNumber: '123456789012',
+      address: 'T. Nagar, Chennai',
+      joiningDate: '2026-11-01',
+      baseSalaryCents: 3000000,
+      bankAccount: 'karthik@upi',
+    });
+    assert.equal(newStaff.aadharNumber, '1234 5678 9012');
+
+    const { record } = await client.createPayroll({
+      staffId: newStaff.id,
+      payMonth: '2026-11',
+      daysWorked: 30,
+      bonusCents: 200000,
+      deductionsCents: 0,
+      paymentMode: 'UPI',
+    });
+    assert.equal(record.netPayCents, 3200000);
+    const { record: paidRec } = await client.markPayrollPaid(record.id);
+    assert.equal(paidRec.status, 'PAID');
+
+    // Takeaway token + simultaneous Kitchen & Biller + Paid before Served + Delivery Counter
+    const { order: tk1 } = await client.createOrder({ tableId: null, orderType: 'TAKEAWAY' });
+    assert.equal(tk1.tokenNumber, 'TK-01');
+    const { order: tkWithItem } = await client.addOrderItem(tk1.id, { menuItemId: 'mi_1', quantity: 1 });
+    const tkItem = tkWithItem.items[0];
+    const { order: tkKot } = await client.fireKot(tk1.id);
+    assert.ok(tkKot.billedAt); // sent to biller at same time as kitchen
+    await client.updateItemKotStatus(tk1.id, tkItem.id, 'PREPARING');
+    await client.updateItemKotStatus(tk1.id, tkItem.id, 'READY');
+    // Cannot mark takeaway SERVED until PAID at biller
+    await assert.rejects(() => client.updateItemKotStatus(tk1.id, tkItem.id, 'SERVED'));
+    await client.settleOrder(tk1.id, {
+      idempotencyKey: 'settle_tk1',
+      payments: [{ method: 'UPI', amountCents: tkKot.totalCents }],
+    });
+    await client.updateItemKotStatus(tk1.id, tkItem.id, 'SERVED');
+    const { order: delivered } = await client.markDelivered(tk1.id);
+    assert.ok(delivered.deliveredAt);
+
+    // Stock, Gemini AI ingredients & Daily Make Plan
+    const stockRes = await client.getStock();
+    assert.ok(stockRes.ingredients.length >= 10);
+    const aiRes = await client.generateAiIngredients('mi_1');
+    assert.ok(aiRes.ingredients.length >= 2);
+    const planRes = await client.getDailyMakePlan();
+    assert.ok(planRes.plan.length >= 9);
+    const syncRes = await client.syncStockAvailability();
+    assert.ok(syncRes.plan.length >= 9);
+  });
+});

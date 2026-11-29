@@ -1,0 +1,550 @@
+import type {
+  AdminConfig,
+  AuthResponse,
+  BillSettings,
+  Coupon,
+  DailyMakePlanRow,
+  DailyReport,
+  DiningTable,
+  DishIngredient,
+  KotStatus,
+  MenuCategory,
+  MenuItem,
+  OrderType,
+  PaymentMethod,
+  PaymentOption,
+  RestaurantOrder,
+  StaffPayrollRecord,
+  StaffRole,
+  StaffUser,
+  StockIngredient,
+  StockMovement,
+} from './types.js';
+
+export interface ApiClientConfig {
+  baseUrl: string;
+  getToken?: () => string | null | Promise<string | null>;
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export class RestaurantApiClient {
+  private config: ApiClientConfig;
+
+  constructor(config: ApiClientConfig) {
+    this.config = config;
+  }
+
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...((init.headers as Record<string, string>) || {}),
+    };
+
+    const token = await this.config.getToken?.();
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+
+    const res = await fetch(`${this.config.baseUrl}${path}`, {
+      ...init,
+      headers,
+    });
+
+    if (!res.ok) {
+      let message = `Request failed with status ${res.status}`;
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (body?.error) message = body.error;
+      } catch {
+        // Ignore parse error
+      }
+      throw new ApiError(res.status, message);
+    }
+
+    return (await res.json()) as T;
+  }
+
+  login(input: { email: string; password: string }): Promise<AuthResponse> {
+    return this.request<AuthResponse>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  me(): Promise<{ user: StaffUser }> {
+    return this.request<{ user: StaffUser }>('/auth/me');
+  }
+
+  getConfig(): Promise<AdminConfig> {
+    return this.request<AdminConfig>('/admin/config');
+  }
+
+  updateBillSettings(settings: Partial<BillSettings>): Promise<{ billSettings: BillSettings }> {
+    return this.request<{ billSettings: BillSettings }>('/admin/bill-settings', {
+      method: 'PATCH',
+      body: JSON.stringify(settings),
+    });
+  }
+
+  applyGstToAllMenu(taxRateBps: number): Promise<{ updatedCount: number; taxRateBps: number }> {
+    return this.request<{ updatedCount: number; taxRateBps: number }>('/admin/apply-gst', {
+      method: 'POST',
+      body: JSON.stringify({ taxRateBps }),
+    });
+  }
+
+  getTables(includeInactive = false): Promise<{ tables: DiningTable[] }> {
+    return this.request<{ tables: DiningTable[] }>(
+      `/tables${includeInactive ? '?all=1' : ''}`
+    );
+  }
+
+  createTable(input: { tableNumber: string; zone: string; capacity: number }): Promise<{ table: DiningTable }> {
+    return this.request<{ table: DiningTable }>('/admin/tables', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  updateTable(
+    id: string,
+    input: Partial<{ tableNumber: string; zone: string; capacity: number; isActive: boolean }>
+  ): Promise<{ table: DiningTable }> {
+    return this.request<{ table: DiningTable }>(`/admin/tables/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  }
+
+  deleteTable(id: string): Promise<{ deleted: boolean }> {
+    return this.request<{ deleted: boolean }>(`/admin/tables/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  getMenu(params: { q?: string; category?: string; includeUnavailable?: boolean } = {}): Promise<{
+    categories: MenuCategory[];
+    items: MenuItem[];
+  }> {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set('q', params.q);
+    if (params.category) qs.set('category', params.category);
+    if (params.includeUnavailable) qs.set('all', '1');
+    const query = qs.toString();
+    return this.request<{ categories: MenuCategory[]; items: MenuItem[] }>(
+      `/menu${query ? `?${query}` : ''}`
+    );
+  }
+
+  createMenuItem(input: {
+    categoryId: string;
+    name: string;
+    nameTa?: string;
+    kitchenStation?: string;
+    description: string;
+    imageUrl: string;
+    priceCents: number;
+    taxRateBps: number;
+    isVeg: boolean;
+  }): Promise<{ item: MenuItem }> {
+    return this.request<{ item: MenuItem }>('/admin/menu', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  updateMenuItem(
+    id: string,
+    input: Partial<{
+      categoryId: string;
+      name: string;
+      nameTa: string;
+      kitchenStation: string;
+      description: string;
+      imageUrl: string;
+      priceCents: number;
+      taxRateBps: number;
+      isVeg: boolean;
+      isAvailable: boolean;
+    }>
+  ): Promise<{ item: MenuItem }> {
+    return this.request<{ item: MenuItem }>(`/admin/menu/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  }
+
+  deleteMenuItem(id: string): Promise<{ deleted: boolean }> {
+    return this.request<{ deleted: boolean }>(`/admin/menu/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  toggleMenuItemAvailability(id: string, isAvailable: boolean): Promise<{ item: MenuItem }> {
+    return this.request<{ item: MenuItem }>(`/menu/${encodeURIComponent(id)}/availability`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isAvailable }),
+    });
+  }
+
+  updatePaymentOption(
+    id: string,
+    input: Partial<{ label: string; icon: string; hint: string; isEnabled: boolean }>
+  ): Promise<{ paymentOption: PaymentOption }> {
+    return this.request<{ paymentOption: PaymentOption }>(
+      `/admin/payment-options/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      }
+    );
+  }
+
+  createCoupon(input: {
+    code: string;
+    discountType: 'PERCENT' | 'FLAT';
+    value: number;
+  }): Promise<{ coupon: Coupon }> {
+    return this.request<{ coupon: Coupon }>('/admin/coupons', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  updateCoupon(
+    id: string,
+    input: Partial<{ code: string; discountType: 'PERCENT' | 'FLAT'; value: number; isEnabled: boolean }>
+  ): Promise<{ coupon: Coupon }> {
+    return this.request<{ coupon: Coupon }>(`/admin/coupons/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  }
+
+  deleteCoupon(id: string): Promise<{ deleted: boolean }> {
+    return this.request<{ deleted: boolean }>(`/admin/coupons/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  getStaff(): Promise<{ staff: StaffUser[] }> {
+    return this.request<{ staff: StaffUser[] }>('/admin/staff');
+  }
+
+  createStaff(input: {
+    name: string;
+    email: string;
+    password?: string;
+    role: StaffRole;
+    phone: string;
+    aadharNumber: string;
+    address: string;
+    emergencyContact?: string;
+    joiningDate: string;
+    baseSalaryCents: number;
+    bankAccount?: string;
+  }): Promise<{ staff: StaffUser }> {
+    return this.request<{ staff: StaffUser }>('/admin/staff', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  updateStaff(
+    id: string,
+    input: Partial<{
+      name: string;
+      role: StaffRole;
+      phone: string;
+      aadharNumber: string;
+      address: string;
+      emergencyContact: string;
+      joiningDate: string;
+      baseSalaryCents: number;
+      bankAccount: string;
+      isActive: boolean;
+    }>
+  ): Promise<{ staff: StaffUser }> {
+    return this.request<{ staff: StaffUser }>(`/admin/staff/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  }
+
+  deleteStaff(id: string): Promise<{ deleted: boolean }> {
+    return this.request<{ deleted: boolean }>(`/admin/staff/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  getPayroll(month?: string): Promise<{ payroll: StaffPayrollRecord[] }> {
+    const qs = month ? `?month=${encodeURIComponent(month)}` : '';
+    return this.request<{ payroll: StaffPayrollRecord[] }>(`/admin/payroll${qs}`);
+  }
+
+  createPayroll(input: {
+    staffId: string;
+    payMonth: string;
+    daysWorked: number;
+    bonusCents: number;
+    deductionsCents: number;
+    paymentMode: 'BANK' | 'UPI' | 'CASH';
+    notes?: string;
+  }): Promise<{ record: StaffPayrollRecord }> {
+    return this.request<{ record: StaffPayrollRecord }>('/admin/payroll', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  markPayrollPaid(id: string): Promise<{ record: StaffPayrollRecord }> {
+    return this.request<{ record: StaffPayrollRecord }>(
+      `/admin/payroll/${encodeURIComponent(id)}/pay`,
+      { method: 'PATCH' }
+    );
+  }
+
+  getStock(): Promise<{ ingredients: StockIngredient[]; movements: StockMovement[] }> {
+    return this.request<{ ingredients: StockIngredient[]; movements: StockMovement[] }>('/stock');
+  }
+
+  createStockIngredient(input: {
+    name: string;
+    unit: string;
+    currentQty: number;
+    minStockQty: number;
+    costPerUnitCents?: number;
+  }): Promise<{ ingredient: StockIngredient }> {
+    return this.request<{ ingredient: StockIngredient }>('/stock/ingredients', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  restockIngredient(
+    id: string,
+    input: { qty: number; notes?: string }
+  ): Promise<{ ingredient: StockIngredient }> {
+    return this.request<{ ingredient: StockIngredient }>(`/stock/ingredients/${encodeURIComponent(id)}/restock`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  deleteStockIngredient(id: string): Promise<{ deleted: boolean }> {
+    return this.request<{ deleted: boolean }>(`/stock/ingredients/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  getMenuRecipes(): Promise<{ recipes: Record<string, DishIngredient[]> }> {
+    return this.request<{ recipes: Record<string, DishIngredient[]> }>('/stock/recipes');
+  }
+
+  upsertDishIngredient(
+    menuItemId: string,
+    input: { ingredientId: string; qtyPerPortion: number }
+  ): Promise<{ ingredients: DishIngredient[] }> {
+    return this.request<{ ingredients: DishIngredient[] }>(
+      `/stock/menu/${encodeURIComponent(menuItemId)}/ingredients`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
+  }
+
+  deleteDishIngredient(menuItemId: string, dishIngredientId: string): Promise<{ deleted: boolean }> {
+    return this.request<{ deleted: boolean }>(
+      `/stock/menu/${encodeURIComponent(menuItemId)}/ingredients/${encodeURIComponent(dishIngredientId)}`,
+      { method: 'DELETE' }
+    );
+  }
+
+  generateAiIngredients(menuItemId: string): Promise<{ ingredients: DishIngredient[]; source: string }> {
+    return this.request<{ ingredients: DishIngredient[]; source: string }>(
+      `/stock/menu/${encodeURIComponent(menuItemId)}/ai-ingredients`,
+      { method: 'POST' }
+    );
+  }
+
+  getDailyMakePlan(date?: string): Promise<{ date: string; plan: DailyMakePlanRow[] }> {
+    const qs = date ? `?date=${encodeURIComponent(date)}` : '';
+    return this.request<{ date: string; plan: DailyMakePlanRow[] }>(`/stock/daily-plan${qs}`);
+  }
+
+  updateDailyMakeTarget(
+    menuItemId: string,
+    input: { date: string; targetPortions: number }
+  ): Promise<{ plan: DailyMakePlanRow[] }> {
+    return this.request<{ plan: DailyMakePlanRow[] }>(
+      `/stock/daily-plan/${encodeURIComponent(menuItemId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(input),
+      }
+    );
+  }
+
+  syncStockAvailability(): Promise<{ updatedCount: number; plan: DailyMakePlanRow[] }> {
+    return this.request<{ updatedCount: number; plan: DailyMakePlanRow[] }>('/stock/sync-availability', {
+      method: 'POST',
+    });
+  }
+
+  getOrders(status?: string): Promise<{ orders: RestaurantOrder[] }> {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    return this.request<{ orders: RestaurantOrder[] }>(`/orders${qs}`);
+  }
+
+  getOrderById(id: string): Promise<{ order: RestaurantOrder }> {
+    return this.request<{ order: RestaurantOrder }>(`/orders/${encodeURIComponent(id)}`);
+  }
+
+  createOrder(input: { tableId?: string | null; orderType: OrderType }): Promise<{ order: RestaurantOrder }> {
+    return this.request<{ order: RestaurantOrder }>('/orders', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  addOrderItem(
+    orderId: string,
+    input: { menuItemId: string; quantity: number; notes?: string }
+  ): Promise<{ order: RestaurantOrder }> {
+    return this.request<{ order: RestaurantOrder }>(`/orders/${encodeURIComponent(orderId)}/items`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  updateOrderItemQty(
+    orderId: string,
+    itemId: string,
+    quantity: number
+  ): Promise<{ order: RestaurantOrder }> {
+    return this.request<{ order: RestaurantOrder }>(
+      `/orders/${encodeURIComponent(orderId)}/items/${encodeURIComponent(itemId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ quantity }),
+      }
+    );
+  }
+
+  transferTable(orderId: string, targetTableId: string): Promise<{ order: RestaurantOrder }> {
+    return this.request<{ order: RestaurantOrder }>(`/orders/${encodeURIComponent(orderId)}/transfer`, {
+      method: 'POST',
+      body: JSON.stringify({ targetTableId }),
+    });
+  }
+
+  cancelOrder(orderId: string, reason: string): Promise<{ order: RestaurantOrder }> {
+    return this.request<{ order: RestaurantOrder }>(`/orders/${encodeURIComponent(orderId)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  }
+
+  updateCustomerInfo(
+    orderId: string,
+    input: { customerName?: string; customerPhone?: string; customerGstin?: string }
+  ): Promise<{ order: RestaurantOrder }> {
+    return this.request<{ order: RestaurantOrder }>(`/orders/${encodeURIComponent(orderId)}/customer`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  }
+
+  applyDiscount(
+    orderId: string,
+    input: number | { couponCode?: string; discountCents?: number }
+  ): Promise<{ order: RestaurantOrder }> {
+    const payload = typeof input === 'number' ? { discountCents: input } : input;
+    return this.request<{ order: RestaurantOrder }>(`/orders/${encodeURIComponent(orderId)}/discount`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  fireKot(orderId: string): Promise<{ order: RestaurantOrder; firedCount: number }> {
+    return this.request<{ order: RestaurantOrder; firedCount: number }>(
+      `/orders/${encodeURIComponent(orderId)}/kot`,
+      { method: 'POST' }
+    );
+  }
+
+  updateKotStatus(orderId: string, kotStatus: KotStatus): Promise<{ order: RestaurantOrder }> {
+    return this.request<{ order: RestaurantOrder }>(
+      `/orders/${encodeURIComponent(orderId)}/kot-status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ kotStatus }),
+      }
+    );
+  }
+
+  updateItemKotStatus(
+    orderId: string,
+    itemId: string,
+    kotStatus: KotStatus
+  ): Promise<{ order: RestaurantOrder }> {
+    return this.request<{ order: RestaurantOrder }>(
+      `/orders/${encodeURIComponent(orderId)}/items/${encodeURIComponent(itemId)}/kot-status`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ kotStatus }),
+      }
+    );
+  }
+
+  sendToBiller(orderId: string): Promise<{ order: RestaurantOrder }> {
+    return this.request<{ order: RestaurantOrder }>(
+      `/orders/${encodeURIComponent(orderId)}/send-to-biller`,
+      { method: 'POST' }
+    );
+  }
+
+  notifyUpiPaid(orderId: string): Promise<{ order: RestaurantOrder }> {
+    return this.request<{ order: RestaurantOrder }>(
+      `/orders/${encodeURIComponent(orderId)}/upi-alert`,
+      { method: 'POST' }
+    );
+  }
+
+  markDelivered(orderId: string): Promise<{ order: RestaurantOrder }> {
+    return this.request<{ order: RestaurantOrder }>(
+      `/orders/${encodeURIComponent(orderId)}/deliver`,
+      { method: 'POST' }
+    );
+  }
+
+  settleOrder(
+    orderId: string,
+    input: {
+      idempotencyKey: string;
+      payments: Array<{ method: PaymentMethod; amountCents: number; reference?: string }>;
+    }
+  ): Promise<{ order: RestaurantOrder }> {
+    return this.request<{ order: RestaurantOrder }>(`/orders/${encodeURIComponent(orderId)}/settle`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  getDailyReport(params?: { range?: string; from?: string; to?: string }): Promise<{ report: DailyReport }> {
+    const qs = new URLSearchParams();
+    if (params?.range) qs.set('range', params.range);
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    const query = qs.toString();
+    return this.request<{ report: DailyReport }>(`/reports/daily${query ? `?${query}` : ''}`);
+  }
+}
