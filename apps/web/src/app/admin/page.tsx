@@ -24,6 +24,35 @@ import { usePosStore } from '@/lib/store';
 
 type AdminTab = 'setup' | 'menu' | 'tables' | 'kitchens' | 'payments' | 'coupons' | 'bill' | 'staff' | 'activity';
 
+function readImageAsDataUrl(file: File, maxDim = 512): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read image file'));
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function AdminPage() {
   const { api, user } = usePosStore();
   const [tab, setTab] = useState<AdminTab>('setup');
@@ -474,27 +503,92 @@ export default function AdminPage() {
 
           {wizardStep === 2 && (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 14 }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, border: '1px solid var(--amz-border)', borderRadius: 10, padding: 12 }}>
-                <strong style={{ fontSize: 13 }}>🌐 Web Page Logo URL</strong>
-                <input className="input" value={billForm.webLogoUrl} onChange={(e) => setBillForm({ ...billForm, webLogoUrl: e.target.value })} placeholder="https://.../web-logo.png" />
-                {billForm.webLogoUrl && (
-                  <img src={billForm.webLogoUrl} alt="Web Logo" style={{ height: 52, objectFit: 'contain', alignSelf: 'flex-start', borderRadius: 6 }} />
-                )}
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, border: '1px solid var(--amz-border)', borderRadius: 10, padding: 12 }}>
-                <strong style={{ fontSize: 13 }}>📱 Mobile App Logo URL</strong>
-                <input className="input" value={billForm.appLogoUrl} onChange={(e) => setBillForm({ ...billForm, appLogoUrl: e.target.value })} placeholder="https://.../app-logo.png" />
-                {billForm.appLogoUrl && (
-                  <img src={billForm.appLogoUrl} alt="App Logo" style={{ height: 52, objectFit: 'contain', alignSelf: 'flex-start', borderRadius: 6 }} />
-                )}
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, border: '1px solid var(--amz-border)', borderRadius: 10, padding: 12 }}>
-                <strong style={{ fontSize: 13 }}>🖼️ Background / Watermark Logo URL</strong>
-                <input className="input" value={billForm.backgroundLogoUrl} onChange={(e) => setBillForm({ ...billForm, backgroundLogoUrl: e.target.value })} placeholder="https://.../bg-logo.png" />
-                {billForm.backgroundLogoUrl && (
-                  <img src={billForm.backgroundLogoUrl} alt="Background Logo" style={{ height: 52, objectFit: 'contain', alignSelf: 'flex-start', borderRadius: 6 }} />
-                )}
-              </div>
+              {(
+                [
+                  { key: 'webLogoUrl', title: '🌐 Web Page Logo', hint: 'Shown in Web Portal header' },
+                  { key: 'appLogoUrl', title: '📱 Mobile App Logo', hint: 'Shown on Mobile App & Lock screen' },
+                  { key: 'backgroundLogoUrl', title: '🖼️ Background / Watermark Logo', hint: 'Subtle background watermark' },
+                ] as const
+              ).map((slot) => {
+                const value = billForm[slot.key];
+                return (
+                  <div
+                    key={slot.key}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                      border: '1px solid var(--amz-border)',
+                      borderRadius: 10,
+                      padding: 12,
+                      background: '#fafafa',
+                    }}
+                  >
+                    <div>
+                      <strong style={{ fontSize: 13 }}>{slot.title}</strong>
+                      <div style={{ fontSize: 11, color: 'var(--amz-muted)' }}>{slot.hint}</div>
+                    </div>
+
+                    <label
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6,
+                        padding: '8px 12px',
+                        borderRadius: 8,
+                        background: '#fff',
+                        border: '1px dashed var(--amz-orange)',
+                        cursor: 'pointer',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: '#131921',
+                      }}
+                    >
+                      📁 Browse &amp; Upload (PC / Mobile)
+                      <input
+                        type="file"
+                        accept="image/*"
+                        style={{ display: 'none' }}
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const dataUrl = await readImageAsDataUrl(file, 512);
+                          setBillForm({ ...billForm, [slot.key]: dataUrl });
+                          notify(`${slot.title} uploaded! Click Save Draft or Complete Setup.`);
+                        }}
+                      />
+                    </label>
+
+                    <input
+                      className="input"
+                      value={value.startsWith('data:') ? '' : value}
+                      onChange={(e) => setBillForm({ ...billForm, [slot.key]: e.target.value })}
+                      placeholder="Or paste https://... image URL"
+                    />
+
+                    {value ? (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, background: '#fff', padding: 8, borderRadius: 8, border: '1px solid #eee' }}>
+                        <img
+                          src={value}
+                          alt={slot.title}
+                          style={{ height: 64, maxWidth: 160, objectFit: 'contain', borderRadius: 6 }}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          style={{ fontSize: 11, color: '#b12704' }}
+                          onClick={() => setBillForm({ ...billForm, [slot.key]: '' })}
+                        >
+                          🗑️ Clear
+                        </button>
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: 11, color: 'var(--amz-muted)' }}>No image selected yet.</div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
 
