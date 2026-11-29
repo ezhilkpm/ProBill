@@ -1,7 +1,8 @@
 import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatCurrency, type KotStatus, type RestaurantOrder } from '@amazon-model/shared';
+import { playStatusTone } from '../../src/sound';
 import { useMobileStore } from '../../src/store';
 
 const STATIONS = ['All', 'Main Kitchen', 'Tandoor & Grill', 'Beverage Bar', 'Dessert Counter'];
@@ -201,23 +202,44 @@ export default function KitchenAndDeliveryScreen() {
           contentContainerStyle={styles.list}
           ListEmptyComponent={<Text style={styles.empty}>No takeaway tokens at Delivery Counter.</Text>}
           renderItem={({ item: o }) => {
-            const allServed = o.items.length > 0 && o.items.every((i) => i.kotStatus === 'SERVED');
-            const readyToCollect = Boolean(o.paidAt) && allServed;
+            const allReady =
+              o.items.length > 0 &&
+              o.items.every((i) => i.kotStatus === 'READY' || i.kotStatus === 'SERVED');
+            const readyToCollect = Boolean(o.paidAt) && allReady;
+            const tokenLabel = o.tokenNumber || o.billNumber;
             return (
               <View style={[styles.card, readyToCollect && { borderColor: '#007600', borderWidth: 2 }]}>
                 <View style={styles.row}>
                   <Text style={styles.bill}>{o.tokenNumber || 'TAKEAWAY'} · {o.billNumber}</Text>
                   <Text style={{ fontWeight: '700', color: o.paidAt ? '#007600' : '#b12704' }}>
-                    {o.paidAt ? 'PAID' : 'UNPAID'} · {allServed ? 'SERVED' : o.status}
+                    {o.paidAt ? 'PAID' : 'UNPAID'} · {allReady ? 'READY' : o.status}
                   </Text>
                 </View>
                 <Text style={styles.meta}>
                   {formatCurrency(o.totalCents)} · {o.items.map((i) => `${i.quantity}× ${i.itemName}`).join(', ')}
                 </Text>
                 {readyToCollect && (
-                  <Pressable style={styles.btnPrimary} onPress={() => handleDeliver(o.id)}>
-                    <Text style={styles.btnText}>🛍️ Handed Over — Complete</Text>
-                  </Pressable>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <Pressable
+                      style={[styles.btnSmall, { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 10 }]}
+                      onPress={() => {
+                        playStatusTone('READY');
+                        if (Platform.OS === 'web' && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                          window.speechSynthesis.cancel();
+                          window.speechSynthesis.speak(
+                            new SpeechSynthesisUtterance(`Token number ${tokenLabel.replace(/-/g, ' ')} is ready for pickup`)
+                          );
+                        } else {
+                          Alert.alert('🔊 Calling Token', `Token ${tokenLabel} is ready for pickup!`);
+                        }
+                      }}
+                    >
+                      <Text style={styles.btnText}>🔊 Play Token #</Text>
+                    </Pressable>
+                    <Pressable style={[styles.btnPrimary, { flex: 1.4 }]} onPress={() => handleDeliver(o.id)}>
+                      <Text style={styles.btnText}>🛍️ Complete</Text>
+                    </Pressable>
+                  </View>
                 )}
               </View>
             );

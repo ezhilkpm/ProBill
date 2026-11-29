@@ -130,22 +130,22 @@ describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
     const { record: paidRec } = await client.markPayrollPaid(record.id);
     assert.equal(paidRec.status, 'PAID');
 
-    // Takeaway token + simultaneous Kitchen & Biller + Paid before Served + Delivery Counter
+    // Takeaway token -> Push to Biller -> Pay FIRST -> Auto-move to Kitchen -> Ready -> Delivery Counter
     const { order: tk1 } = await client.createOrder({ tableId: null, orderType: 'TAKEAWAY' });
     assert.equal(tk1.tokenNumber, 'TK-01');
     const { order: tkWithItem } = await client.addOrderItem(tk1.id, { menuItemId: 'mi_1', quantity: 1 });
     const tkItem = tkWithItem.items[0];
-    const { order: tkKot } = await client.fireKot(tk1.id);
-    assert.ok(tkKot.billedAt); // sent to biller at same time as kitchen
+    // Cannot send takeaway to Kitchen before payment
+    await assert.rejects(() => client.fireKot(tk1.id));
+    const { order: tkBilled } = await client.sendToBiller(tk1.id);
+    assert.ok(tkBilled.billedAt);
+    const { order: tkPaid } = await client.settleOrder(tk1.id, {
+      idempotencyKey: 'settle_tk1',
+      payments: [{ method: 'UPI', amountCents: tkBilled.totalCents }],
+    });
+    assert.ok(tkPaid.kotSentAt); // auto-moved to kitchen upon payment
     await client.updateItemKotStatus(tk1.id, tkItem.id, 'PREPARING');
     await client.updateItemKotStatus(tk1.id, tkItem.id, 'READY');
-    // Cannot mark takeaway SERVED until PAID at biller
-    await assert.rejects(() => client.updateItemKotStatus(tk1.id, tkItem.id, 'SERVED'));
-    await client.settleOrder(tk1.id, {
-      idempotencyKey: 'settle_tk1',
-      payments: [{ method: 'UPI', amountCents: tkKot.totalCents }],
-    });
-    await client.updateItemKotStatus(tk1.id, tkItem.id, 'SERVED');
     const { order: delivered } = await client.markDelivered(tk1.id);
     assert.ok(delivered.deliveredAt);
 

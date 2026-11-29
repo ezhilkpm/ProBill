@@ -519,9 +519,17 @@ export function createPosRouter(db: DatabaseSync): Router {
 
   router.post('/orders/:id/kot', (req, res) => {
     const orderId = String(req.params.id);
-    const ord = db.prepare('SELECT order_type FROM orders WHERE id = ?').get(orderId) as
-      | { order_type: OrderType }
+    const ord = db.prepare('SELECT order_type, paid_at FROM orders WHERE id = ?').get(orderId) as
+      | { order_type: OrderType; paid_at: string | null }
       | undefined;
+
+    if (ord?.order_type === 'TAKEAWAY' && !ord.paid_at) {
+      res.status(400).json({
+        error: 'Takeaway orders must be sent to Biller and PAID before moving to Kitchen.',
+      });
+      return;
+    }
+
     const resUpdate = db
       .prepare('UPDATE order_items SET kot_sent = 1, kot_status = ? WHERE order_id = ? AND kot_sent = 0')
       .run('NEW' satisfies KotStatus, orderId);
@@ -747,10 +755,14 @@ export function createPosRouter(db: DatabaseSync): Router {
       res.status(400).json({ error: 'Order must be paid before delivery counter handover' });
       return;
     }
+    const now = new Date().toISOString();
     db.prepare('UPDATE orders SET delivered_at = COALESCE(delivered_at, ?) WHERE id = ?').run(
-      new Date().toISOString(),
+      now,
       orderId
     );
+    db.prepare(
+      "UPDATE order_items SET kot_status = 'SERVED', served_at = COALESCE(served_at, ?) WHERE order_id = ? AND kot_sent = 1"
+    ).run(now, orderId);
     res.json({ order: hydrateOrder(db, orderId) });
   });
 
@@ -853,9 +865,16 @@ export function createPosRouter(db: DatabaseSync): Router {
     }
 
     const existing = db
-      .prepare('SELECT id, status, idempotency_key, table_id, total_cents FROM orders WHERE id = ?')
+      .prepare('SELECT id, order_type, status, idempotency_key, table_id, total_cents FROM orders WHERE id = ?')
       .get(orderId) as
-      | { id: string; status: BillStatus; idempotency_key: string | null; table_id: string | null; total_cents: number }
+      | {
+          id: string;
+          order_type: OrderType;
+          status: BillStatus;
+          idempotency_key: string | null;
+          table_id: string | null;
+          total_cents: number;
+        }
       | undefined;
 
     if (!existing) {
@@ -897,12 +916,25 @@ export function createPosRouter(db: DatabaseSync): Router {
         );
       }
 
-      db.prepare('UPDATE orders SET status = ?, idempotency_key = ?, paid_at = ? WHERE id = ?').run(
+      db.prepare('UPDATE orders SET status = ?, idempotency_key = ?, paid_at = ?, upi_alert_at = NULL WHERE id = ?').run(
         'PAID' satisfies BillStatus,
         idempotencyKey.trim(),
         now,
         orderId
       );
+
+      // For Takeaway: once payment succeeds, automatically move order to Kitchen!
+      if (existing.order_type === 'TAKEAWAY') {
+        const sent = db
+          .prepare("UPDATE order_items SET kot_sent = 1, kot_status = 'NEW' WHERE order_id = ? AND kot_sent = 0")
+          .run(orderId);
+        if (sent.changes > 0) {
+          db.prepare('UPDATE orders SET kot_sent_at = COALESCE(kot_sent_at, ?) WHERE id = ?').run(
+            now,
+            orderId
+          );
+        }
+      }
 
       if (existing.table_id) {
         db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run(

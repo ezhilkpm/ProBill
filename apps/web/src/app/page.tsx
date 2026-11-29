@@ -140,6 +140,10 @@ export default function PosTerminalPage() {
   const fireKot = async () => {
     if (!activeOrder) return;
     setErrorMsg(null);
+    if (activeOrder.orderType === 'TAKEAWAY' && !activeOrder.paidAt) {
+      setErrorMsg('Takeaway orders must be sent to Biller and PAID first. Kitchen receives them automatically after payment!');
+      return;
+    }
     const { order, firedCount } = await api.fireKot(activeOrder.id);
     setActiveOrder(order);
     setStatusMsg(

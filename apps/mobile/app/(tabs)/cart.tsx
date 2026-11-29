@@ -52,16 +52,18 @@ export default function BillScreen() {
 
   const handleFireKot = async () => {
     if (!activeOrder) return;
+    if (activeOrder.orderType === 'TAKEAWAY' && !activeOrder.paidAt) {
+      Alert.alert(
+        'Takeaway: Pay at Biller First',
+        'For Takeaway orders, send to Biller first. Once payment succeeds, the order automatically moves to Kitchen!'
+      );
+      return;
+    }
     setBusy(true);
     try {
       const { order, firedCount } = await api.fireKot(activeOrder.id);
       setActiveOrder(order);
-      Alert.alert(
-        'Sent to Kitchen',
-        activeOrder.orderType === 'TAKEAWAY'
-          ? `${firedCount} item(s) sent to Kitchen & Biller!`
-          : `${firedCount} item(s) sent to Kitchen!`
-      );
+      Alert.alert('Sent to Kitchen', `${firedCount} item(s) sent to Kitchen!`);
     } finally {
       setBusy(false);
     }

@@ -132,18 +132,25 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
             }
 
             for (const item of ord.items) {
-              nextItemMap.set(item.id, item.kotStatus);
+              nextItemMap.set(item.id, item.kotSent ? item.kotStatus : 'UNSENT');
               const prevItemStatus = itemStatusMapRef.current.get(item.id);
-              if (initializedRef.current && prevItemStatus && prevItemStatus !== item.kotStatus) {
-                if (
-                  item.kotStatus === 'PREPARING' ||
-                  item.kotStatus === 'READY' ||
-                  item.kotStatus === 'SERVED'
-                ) {
+              if (initializedRef.current) {
+                if (item.kotSent && item.kotStatus === 'NEW' && (!prevItemStatus || prevItemStatus === 'UNSENT')) {
                   latestAlert = {
-                    message: `🔔 ${label}: ${item.itemName} → ${item.kotStatus}`,
-                    kind: item.kotStatus,
+                    message: `🔔 NEW KITCHEN ORDER: ${label} — ${item.quantity}× ${item.itemName}`,
+                    kind: 'BILLED',
                   };
+                } else if (prevItemStatus && prevItemStatus !== item.kotStatus && item.kotSent) {
+                  if (
+                    item.kotStatus === 'PREPARING' ||
+                    item.kotStatus === 'READY' ||
+                    item.kotStatus === 'SERVED'
+                  ) {
+                    latestAlert = {
+                      message: `🔔 ${label}: ${item.itemName} → ${item.kotStatus}`,
+                      kind: item.kotStatus,
+                    };
+                  }
                 }
               }
             }

@@ -32,14 +32,24 @@ export default function DeliveryCounterPage() {
     }
   };
 
-  const isAllServed = (o: RestaurantOrder) =>
-    o.items.length > 0 && o.items.every((i) => i.kotStatus === 'SERVED');
+  const playTokenCallout = (tokenLabel: string) => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      const spoken = tokenLabel.replace(/-/g, ' ');
+      const utter = new SpeechSynthesisUtterance(`Token number ${spoken} is ready for pickup`);
+      utter.rate = 0.95;
+      window.speechSynthesis.speak(utter);
+    }
+  };
+
+  const isReadyForPickup = (o: RestaurantOrder) =>
+    o.items.length > 0 && o.items.every((i) => i.kotStatus === 'READY' || i.kotStatus === 'SERVED');
 
   const readyForPickup = orders.filter(
-    (o) => !o.deliveredAt && Boolean(o.paidAt) && isAllServed(o)
+    (o) => !o.deliveredAt && Boolean(o.paidAt) && isReadyForPickup(o)
   );
   const inProgress = orders.filter(
-    (o) => !o.deliveredAt && (!o.paidAt || !isAllServed(o))
+    (o) => !o.deliveredAt && (!o.paidAt || !isReadyForPickup(o))
   );
   const completedPickups = orders.filter((o) => Boolean(o.deliveredAt));
 
@@ -86,7 +96,7 @@ export default function DeliveryCounterPage() {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ fontSize: 24, fontWeight: 800 }}>{o.tokenNumber || 'TAKEAWAY'}</span>
-                  <span style={{ fontWeight: 700, color: '#007600' }}>PAID &amp; SERVED</span>
+                  <span style={{ fontWeight: 700, color: '#007600' }}>PAID &amp; READY</span>
                 </div>
                 <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
                   {o.billNumber} · {formatCurrency(o.totalCents)}
@@ -95,13 +105,22 @@ export default function DeliveryCounterPage() {
                 <div style={{ fontSize: 13 }}>
                   {o.items.map((i) => `${i.quantity}× ${i.itemName}`).join(', ')}
                 </div>
-                <button
-                  onClick={() => handleDeliver(o.id)}
-                  className="btn btn-primary"
-                  style={{ width: '100%', marginTop: 'auto' }}
-                >
-                  🛍️ Handed Over — Complete
-                </button>
+                <div style={{ display: 'flex', gap: 8, marginTop: 'auto' }}>
+                  <button
+                    onClick={() => playTokenCallout(o.tokenNumber || o.billNumber)}
+                    className="btn btn-secondary"
+                    style={{ flex: 1 }}
+                  >
+                    🔊 Play Token #
+                  </button>
+                  <button
+                    onClick={() => handleDeliver(o.id)}
+                    className="btn btn-primary"
+                    style={{ flex: 1.5 }}
+                  >
+                    🛍️ Handed Over — Complete
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -125,8 +144,8 @@ export default function DeliveryCounterPage() {
                     {o.paidAt ? '💳 PAID' : '⏳ UNPAID (Biller)'}
                   </span>
                   <span>·</span>
-                  <span style={{ color: isAllServed(o) ? '#007600' : '#b76e00' }}>
-                    {isAllServed(o) ? '🍳 SERVED' : `🍳 ${o.status}`}
+                  <span style={{ color: isReadyForPickup(o) ? '#007600' : '#b76e00' }}>
+                    {isReadyForPickup(o) ? '🍳 READY' : `🍳 ${o.status}`}
                   </span>
                 </div>
                 <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
