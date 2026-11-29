@@ -81,7 +81,7 @@ export function createAuthRouter(db: DatabaseSync): Router {
   });
 
   router.post('/verify-lock', (req, res) => {
-    const { mode, code } = req.body as { mode?: 'PIN' | 'PATTERN'; code?: string };
+    const { mode, code, userId } = req.body as { mode?: 'PIN' | 'PATTERN'; code?: string; userId?: string };
     const cleanCode = code?.trim();
     if (!cleanCode) {
       res.status(400).json({ error: 'Lock code is required' });
@@ -89,14 +89,23 @@ export function createAuthRouter(db: DatabaseSync): Router {
     }
 
     const col = mode === 'PATTERN' ? 'pattern_code' : 'pin_code';
-    const row = db
-      .prepare(
-        `SELECT id, email, name, role, is_active, pin_code, pattern_code, created_at
-         FROM staff_users
-         WHERE is_active = 1 AND ${col} = ?
-         LIMIT 1`
-      )
-      .get(cleanCode) as Omit<StaffRow, 'password_hash'> | undefined;
+    const row = (userId
+      ? db
+          .prepare(
+            `SELECT id, email, name, role, is_active, pin_code, pattern_code, created_at
+             FROM staff_users
+             WHERE is_active = 1 AND id = ? AND ${col} = ?
+             LIMIT 1`
+          )
+          .get(userId, cleanCode)
+      : db
+          .prepare(
+            `SELECT id, email, name, role, is_active, pin_code, pattern_code, created_at
+             FROM staff_users
+             WHERE is_active = 1 AND ${col} = ?
+             LIMIT 1`
+          )
+          .get(cleanCode)) as Omit<StaffRow, 'password_hash'> | undefined;
 
     if (!row) {
       res.status(401).json({ error: 'Invalid PIN or Pattern' });

@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { useMobileStore } from './store';
 
 type LockMode = 'PIN' | 'PATTERN';
 
 export function LockScreen() {
-  const { api, unlockSession } = useMobileStore();
+  const { api, user, loginWithCredentials, unlockSession, logout } = useMobileStore();
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [mode, setMode] = useState<LockMode>('PIN');
   const [pin, setPin] = useState('');
   const [patternDots, setPatternDots] = useState<number[]>([]);
@@ -41,11 +43,30 @@ export function LockScreen() {
       .catch(() => {});
   }, []);
 
+  const handleSignIn = async () => {
+    if (!username.trim() || !password) {
+      setError('Enter username/email and password');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await loginWithCredentials(username.trim(), password);
+      setPassword('');
+      setPin('');
+      setPatternDots([]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Invalid username or password');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const verifyCode = async (lockMode: LockMode, code: string) => {
     setBusy(true);
     setError(null);
     try {
-      const res = await api.verifyMobileLock({ mode: lockMode, code });
+      const res = await api.verifyMobileLock({ mode: lockMode, code, userId: user?.id });
       unlockSession(res.user, res.token);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invalid PIN or Pattern');
@@ -99,9 +120,53 @@ export function LockScreen() {
         />
       ) : null}
       <Text style={styles.brand}>🔐 {restaurantName}</Text>
-      <Text style={styles.sub}>
-        Staff Lock · Unlock with PIN, Pattern, or Biometric
-      </Text>
+      {!user ? (
+        <>
+          <Text style={styles.sub}>
+            Staff &amp; Admin Sign In · Mobile Lock applies after login
+          </Text>
+          <View style={styles.card}>
+            <Text style={styles.loginLabel}>Username or Email</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="e.g. admin@bistro-pos.dev or Maya Lin"
+              placeholderTextColor="#94a3b8"
+              autoCapitalize="none"
+              autoCorrect={false}
+              value={username}
+              onChangeText={(t) => {
+                setUsername(t);
+                setError(null);
+              }}
+            />
+            <Text style={styles.loginLabel}>Password</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Enter password"
+              placeholderTextColor="#94a3b8"
+              secureTextEntry
+              value={password}
+              onChangeText={(t) => {
+                setPassword(t);
+                setError(null);
+              }}
+              onSubmitEditing={() => void handleSignIn()}
+            />
+            <Pressable
+              style={[styles.loginBtn, busy && { opacity: 0.6 }]}
+              disabled={busy}
+              onPress={() => void handleSignIn()}
+            >
+              <Text style={styles.loginBtnText}>{busy ? 'Signing in...' : 'Sign In & Continue'}</Text>
+            </Pressable>
+          </View>
+          {error ? <Text style={styles.error}>{error}</Text> : null}
+        </>
+      ) : (
+        <>
+          <Text style={styles.sub}>
+            Signed in as {user.name} ({user.role}) · Unlock with PIN, Pattern, or Biometric
+          </Text>
 
       <View style={styles.modeRow}>
         <Pressable
@@ -203,7 +268,21 @@ export function LockScreen() {
         </Pressable>
       )}
 
+      <Pressable
+        style={styles.switchBtn}
+        onPress={() => {
+          setPin('');
+          setPatternDots([]);
+          setError(null);
+          logout();
+        }}
+      >
+        <Text style={styles.switchText}>🔄 Switch User / Sign Out</Text>
+      </Pressable>
+
       {error ? <Text style={styles.error}>{error}</Text> : null}
+      </>
+      )}
     </View>
   );
 }
@@ -296,4 +375,33 @@ const styles = StyleSheet.create({
   bioText: { color: '#fff', fontWeight: '800', fontSize: 13 },
   hint: { color: '#94a3b8', fontSize: 11, textAlign: 'center' },
   error: { color: '#fca5a5', fontSize: 13, fontWeight: '700', textAlign: 'center' },
+  loginLabel: { color: '#cbd5e1', fontSize: 12, fontWeight: '700', alignSelf: 'flex-start' },
+  input: {
+    width: '100%',
+    backgroundColor: '#131921',
+    color: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#37475a',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+  },
+  loginBtn: {
+    width: '100%',
+    backgroundColor: '#febd69',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  loginBtnText: { color: '#131921', fontWeight: '800', fontSize: 14 },
+  switchBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#37475a',
+  },
+  switchText: { color: '#cbd5e1', fontSize: 12, fontWeight: '700' },
 });

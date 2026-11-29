@@ -21,6 +21,7 @@ interface MobilePosValue {
   setActiveOrder: (order: RestaurantOrder | null) => void;
   statusAlert: StatusAlert | null;
   dismissStatusAlert: () => void;
+  loginWithCredentials: (email: string, password: string) => Promise<void>;
   loginWaiter: () => Promise<void>;
   logout: () => void;
 }
@@ -190,6 +191,16 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
     setStatusAlert(null);
   }, []);
 
+  const loginWithCredentials = useCallback(
+    async (email: string, password: string) => {
+      const res = await api.login({ email: email.trim(), password });
+      setToken(res.token);
+      setUser(res.user);
+      setIsUnlocked(false);
+    },
+    [api]
+  );
+
   const loginWaiter = useCallback(async () => {
     const res = await api.login({ email: 'waiter@bistro-pos.dev', password: 'Demo1234!' });
     setToken(res.token);
@@ -216,6 +227,7 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
         setActiveOrder,
         statusAlert,
         dismissStatusAlert,
+        loginWithCredentials,
         loginWaiter,
         logout,
       }}

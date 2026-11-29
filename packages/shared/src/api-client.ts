@@ -81,7 +81,7 @@ export class RestaurantApiClient {
     });
   }
 
-  verifyMobileLock(input: { mode: 'PIN' | 'PATTERN'; code: string }): Promise<AuthResponse> {
+  verifyMobileLock(input: { mode: 'PIN' | 'PATTERN'; code: string; userId?: string }): Promise<AuthResponse> {
     return this.request<AuthResponse>('/auth/verify-lock', {
       method: 'POST',
       body: JSON.stringify(input),
