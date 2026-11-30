@@ -2,8 +2,10 @@ import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import {
   Alert,
+  Linking,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Switch,
   Text,
@@ -18,47 +20,78 @@ import {
   type MenuCategory,
   type MenuItem,
   type StaffActivityLog,
+  type StaffEfficiencyMetric,
+  type StaffPayrollRecord,
   type StaffRole,
   type StaffUser,
 } from '@amazon-model/shared';
 import { useMobileStore } from '../../src/store';
 
-type AdminTab = 'settings' | 'menu' | 'tables' | 'staff' | 'reports';
+type AdminTab =
+  | 'wizard'
+  | 'menu'
+  | 'tables'
+  | 'kitchens'
+  | 'payments'
+  | 'coupons'
+  | 'bill'
+  | 'staff'
+  | 'activity'
+  | 'mobile';
+
+const APK_URL = 'https://github.com/ezhilkpm/ProBill/releases/latest/download/bistropos.apk';
 
 export default function MobileAdminScreen() {
   const { api, user, logout } = useMobileStore();
-  const [adminTab, setAdminTab] = useState<AdminTab>('settings');
+  const [adminTab, setAdminTab] = useState<AdminTab>('menu');
   const [config, setConfig] = useState<AdminConfig | null>(null);
   const [tables, setTables] = useState<DiningTable[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [staffList, setStaffList] = useState<StaffUser[]>([]);
+  const [payroll, setPayroll] = useState<StaffPayrollRecord[]>([]);
   const [logs, setLogs] = useState<StaffActivityLog[]>([]);
+  const [metrics, setMetrics] = useState<StaffEfficiencyMetric[]>([]);
   const [report, setReport] = useState<DailyReport | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Settings form
+  // Bill / Settings form
   const [restName, setRestName] = useState('');
+  const [invoiceTitle, setInvoiceTitle] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
   const [gstin, setGstin] = useState('');
+  const [footerText, setFooterText] = useState('');
   const [upiVpa, setUpiVpa] = useState('');
+  const [upiName, setUpiName] = useState('');
+  const [gstPercent, setGstPercent] = useState('5');
 
-  // Quick Add Menu Item
+  // Menu state
   const [menuSearch, setMenuSearch] = useState('');
   const [newItemName, setNewItemName] = useState('');
+  const [newItemNameTa, setNewItemNameTa] = useState('');
   const [newItemPrice, setNewItemPrice] = useState('');
+  const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
 
-  // Quick Add Table
+  // Tables state
   const [newTableNum, setNewTableNum] = useState('');
   const [newTableZone, setNewTableZone] = useState('Main Hall');
   const [newTableCap, setNewTableCap] = useState('4');
 
-  // Quick Add Staff
+  // Kitchens state
+  const [newKitchenName, setNewKitchenName] = useState('');
+  const [newKitchenTarget, setNewKitchenTarget] = useState('15');
+
+  // Coupons state
+  const [newCouponCode, setNewCouponCode] = useState('');
+  const [newCouponVal, setNewCouponVal] = useState('10');
+
+  // Staff state
   const [newStaffName, setNewStaffName] = useState('');
   const [newStaffEmail, setNewStaffEmail] = useState('');
   const [newStaffPass, setNewStaffPass] = useState('Demo1234!');
   const [newStaffRole, setNewStaffRole] = useState<StaffRole>('WAITER');
+  const [newStaffPin, setNewStaffPin] = useState('1234');
 
   const loadAdmin = useCallback(() => {
     Promise.all([
@@ -66,21 +99,28 @@ export default function MobileAdminScreen() {
       api.getTables(true),
       api.getMenu({ includeUnavailable: true }),
       api.getStaff(),
+      api.getPayroll(),
       api.getStaffAnalytics(),
       api.getDailyReport({ range: 'today' }),
     ])
-      .then(([cfg, tRes, mRes, sRes, aRes, rRes]) => {
+      .then(([cfg, tRes, mRes, sRes, pRes, aRes, rRes]) => {
         setConfig(cfg);
         setRestName(cfg.billSettings.restaurantName || '');
+        setInvoiceTitle(cfg.billSettings.invoiceTitle || '');
         setPhone(cfg.billSettings.phone || '');
         setAddress(cfg.billSettings.addressLine || '');
         setGstin(cfg.billSettings.gstin || '');
+        setFooterText(cfg.billSettings.footerText || '');
         setUpiVpa(cfg.billSettings.upiVpa || '');
+        setUpiName(cfg.billSettings.upiMerchantName || '');
+        setGstPercent(String((cfg.billSettings.defaultTaxRateBps ?? 500) / 100));
         setTables(tRes.tables);
         setMenuItems(mRes.items);
         setCategories(mRes.categories);
         setStaffList(sRes.staff);
-        setLogs(aRes.logs.slice(0, 20));
+        setPayroll(pRes.payroll);
+        setLogs(aRes.logs.slice(0, 25));
+        setMetrics(aRes.metrics);
         setReport(rRes.report);
       })
       .catch(() => {});
@@ -99,7 +139,7 @@ export default function MobileAdminScreen() {
       <View style={styles.center}>
         <Text style={styles.emptyTitle}>Manager Access Required</Text>
         <Text style={styles.meta}>
-          Sign in with an Administrator / Manager account to access full controls.
+          Sign in with an Administrator / Manager account to access the Administrator Control Panel.
         </Text>
       </View>
     );
@@ -122,158 +162,132 @@ export default function MobileAdminScreen() {
   };
 
   const filteredMenu = menuSearch.trim()
-    ? menuItems.filter((i) => i.name.toLowerCase().includes(menuSearch.trim().toLowerCase()))
+    ? menuItems.filter(
+        (i) =>
+          i.name.toLowerCase().includes(menuSearch.trim().toLowerCase()) ||
+          (i.nameTa || '').includes(menuSearch.trim())
+      )
     : menuItems;
 
+  const tabs: Array<{ key: AdminTab; label: string }> = [
+    { key: 'wizard', label: '🪄 Setup Wizard' },
+    { key: 'menu', label: '🍽️ Menu Items' },
+    { key: 'tables', label: '🪑 Dining Tables' },
+    { key: 'kitchens', label: '🍳 Kitchens & Settings' },
+    { key: 'payments', label: '💳 Payment Modes' },
+    { key: 'coupons', label: '🏷️ Coupons & Discounts' },
+    { key: 'bill', label: '🖨️ Bill Print Words & Details' },
+    { key: 'staff', label: '👥 User Database & Payroll' },
+    { key: 'activity', label: '📊 Staff Activity & Efficiency' },
+    { key: 'mobile', label: '📱 Mobile App & Export' },
+  ];
+
   return (
-    <View style={styles.container}>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.subTabBar}
-        contentContainerStyle={{ gap: 8, paddingHorizontal: 12, alignItems: 'center' }}
-      >
-        {(
-          [
-            ['settings', '⚙️ Settings'],
-            ['menu', `🍽️ Menu (${menuItems.length})`],
-            ['tables', `🪑 Tables (${tables.length})`],
-            ['staff', `👥 Staff (${staffList.length})`],
-            ['reports', '📊 Reports'],
-          ] as const
-        ).map(([key, label]) => (
-          <Pressable
-            key={key}
-            style={[styles.subTabBtn, adminTab === key && styles.subTabBtnActive]}
-            onPress={() => setAdminTab(key)}
-          >
-            <Text style={[styles.subTabText, adminTab === key && styles.subTabTextActive]}>
-              {label}
-            </Text>
+    <ScrollView style={styles.container} contentContainerStyle={{ padding: 14, gap: 12, paddingBottom: 32 }}>
+      <View style={styles.headerCard}>
+        <Text style={styles.panelTitle}>⚙️ Administrator Control Panel</Text>
+        <View style={styles.pillWrap}>
+          {tabs.map((t) => {
+            const active = adminTab === t.key;
+            return (
+              <Pressable
+                key={t.key}
+                style={[styles.navPill, active && styles.navPillActive]}
+                onPress={() => setAdminTab(t.key)}
+              >
+                <Text style={[styles.navPillText, active && styles.navPillTextActive]}>{t.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+
+      {adminTab === 'wizard' && (
+        <View style={styles.card}>
+          <Text style={styles.heading}>🪄 Setup Readiness Checklist</Text>
+          <Text style={styles.meta}>
+            {bs?.restaurantName && bs?.phone && bs?.addressLine ? '✅' : '⚠️'} Restaurant:{' '}
+            {bs?.restaurantName || 'Missing'} · {bs?.phone || 'No Phone'}
+          </Text>
+          <Text style={styles.meta}>
+            {bs?.upiVpa ? '✅' : '⚠️'} UPI Payment QR: {bs?.upiVpa || 'Not configured'}
+          </Text>
+          <Text style={styles.meta}>
+            {tables.length > 0 ? '✅' : '⚠️'} Tables: {tables.length} · Menu Items: {menuItems.length} · Staff:{' '}
+            {staffList.length}
+          </Text>
+          <View style={styles.switchRow}>
+            <Text style={styles.switchLabel}>Setup Completed</Text>
+            <Switch
+              value={bs?.setupCompleted ?? false}
+              onValueChange={(val) =>
+                void updateSetting({ setupCompleted: val }, `Setup marked ${val ? 'completed' : 'incomplete'}`)
+              }
+            />
+          </View>
+          <Pressable style={styles.logoutBtn} onPress={logout}>
+            <Text style={styles.logoutText}>🔄 Switch User / Sign Out</Text>
           </Pressable>
-        ))}
-      </ScrollView>
+        </View>
+      )}
 
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 14, gap: 14, paddingBottom: 28 }}>
-        {adminTab === 'settings' && (
-          <>
-            <View style={styles.card}>
-              <Text style={styles.heading}>🏢 {bs?.restaurantName || 'BistroPOS'} · Admin Control</Text>
-              <Text style={styles.meta}>
-                Signed in as {user.name} ({user.role})
-              </Text>
-              <Pressable style={styles.logoutBtn} onPress={logout}>
-                <Text style={styles.logoutText}>🔄 Switch User / Sign Out</Text>
-              </Pressable>
-            </View>
-
-            <View style={styles.card}>
-              <Text style={styles.heading}>🧾 Restaurant &amp; UPI Details</Text>
-              <Text style={styles.label}>Restaurant Name</Text>
-              <TextInput style={styles.input} value={restName} onChangeText={setRestName} placeholder="Restaurant Name" />
-              <Text style={styles.label}>Phone</Text>
-              <TextInput style={styles.input} value={phone} onChangeText={setPhone} placeholder="Phone Number" />
-              <Text style={styles.label}>Address</Text>
-              <TextInput style={styles.input} value={address} onChangeText={setAddress} placeholder="Address Line" />
-              <Text style={styles.label}>GSTIN</Text>
-              <TextInput style={styles.input} value={gstin} onChangeText={setGstin} placeholder="GSTIN" />
-              <Text style={styles.label}>Merchant UPI ID (VPA)</Text>
-              <TextInput style={styles.input} value={upiVpa} onChangeText={setUpiVpa} placeholder="e.g. bistro@okicici" autoCapitalize="none" />
-              <Pressable
-                disabled={busy}
-                style={styles.primaryBtn}
-                onPress={() =>
-                  void updateSetting(
-                    {
-                      restaurantName: restName.trim(),
-                      phone: phone.trim(),
-                      addressLine: address.trim(),
-                      gstin: gstin.trim(),
-                      upiVpa: upiVpa.trim(),
-                    },
-                    'Restaurant & UPI settings saved'
-                  )
+      {adminTab === 'menu' && (
+        <>
+          <View style={styles.card}>
+            <Text style={styles.heading}>
+              {editingItem ? `✏️ Edit Dish: ${editingItem.name}` : '+ Add New Menu Item'}
+            </Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Dish Name (English)"
+              value={editingItem ? editingItem.name : newItemName}
+              onChangeText={(v) =>
+                editingItem ? setEditingItem({ ...editingItem, name: v }) : setNewItemName(v)
+              }
+            />
+            <TextInput
+              style={styles.input}
+              placeholder="Tamil Name (தமிழ் பெயர் - Optional)"
+              value={editingItem ? editingItem.nameTa || '' : newItemNameTa}
+              onChangeText={(v) =>
+                editingItem ? setEditingItem({ ...editingItem, nameTa: v }) : setNewItemNameTa(v)
+              }
+            />
+            <TextInput
+              style={styles.input}
+              placeholder="Price in ₹ (e.g. 180)"
+              keyboardType="numeric"
+              value={
+                editingItem ? String(Math.round(editingItem.priceCents / 100)) : newItemPrice
+              }
+              onChangeText={(v) => {
+                if (editingItem) {
+                  const rupees = Number(v || 0);
+                  setEditingItem({ ...editingItem, priceCents: Math.round(rupees * 100) });
+                } else {
+                  setNewItemPrice(v);
                 }
-              >
-                <Text style={styles.primaryBtnText}>💾 Save Restaurant Settings</Text>
-              </Pressable>
-            </View>
-
-            <View style={styles.card}>
-              <Text style={styles.heading}>🍽️ Kitchen-to-Table Server Mode</Text>
+              }}
+            />
+            <View style={{ flexDirection: 'row', gap: 8 }}>
               <Pressable
-                disabled={busy}
-                style={[styles.modeBtn, serviceMode === 'WAITER_COLLECT' && styles.modeBtnActive]}
-                onPress={() =>
-                  void updateSetting(
-                    { serviceMode: 'WAITER_COLLECT' },
-                    'Server mode set to Waiter Collect & Serve'
-                  )
-                }
-              >
-                <Text style={styles.modeTitle}>🧑‍🍳 Waiter Collect &amp; Serve</Text>
-                <Text style={styles.modeSub}>Waiters pick up Dine-In orders directly from Kitchen</Text>
-              </Pressable>
-
-              <Pressable
-                disabled={busy}
-                style={[styles.modeBtn, serviceMode === 'SERVER_ASSISTANCE' && styles.modeBtnActive]}
-                onPress={() =>
-                  void updateSetting(
-                    { serviceMode: 'SERVER_ASSISTANCE' },
-                    'Server mode set to Server Assistance Collect & Serve'
-                  )
-                }
-              >
-                <Text style={styles.modeTitle}>🛎️ Server Assistance Collect &amp; Serve</Text>
-                <Text style={styles.modeSub}>All Kitchen-ready orders move to Server Delivery Queue</Text>
-              </Pressable>
-            </View>
-
-            <View style={styles.card}>
-              <Text style={styles.heading}>🔔 Staff Alert Settings</Text>
-              <View style={styles.switchRow}>
-                <Text style={styles.switchLabel}>Staff Alert Tone</Text>
-                <Switch
-                  value={bs?.enableStaffAlertTone ?? true}
-                  onValueChange={(val) =>
-                    void updateSetting({ enableStaffAlertTone: val }, `Alert tone ${val ? 'enabled' : 'disabled'}`)
-                  }
-                />
-              </View>
-              <View style={styles.switchRow}>
-                <Text style={styles.switchLabel}>Staff Vibration Alerts</Text>
-                <Switch
-                  value={bs?.enableStaffVibration ?? true}
-                  onValueChange={(val) =>
-                    void updateSetting({ enableStaffVibration: val }, `Vibration ${val ? 'enabled' : 'disabled'}`)
-                  }
-                />
-              </View>
-            </View>
-          </>
-        )}
-
-        {adminTab === 'menu' && (
-          <>
-            <View style={styles.card}>
-              <Text style={styles.heading}>+ Quick Add Menu Item</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Dish Name (e.g. Chicken 65)"
-                value={newItemName}
-                onChangeText={setNewItemName}
-              />
-              <TextInput
-                style={styles.input}
-                placeholder="Price in ₹ (e.g. 180)"
-                keyboardType="numeric"
-                value={newItemPrice}
-                onChangeText={setNewItemPrice}
-              />
-              <Pressable
-                style={styles.primaryBtn}
+                style={[styles.primaryBtn, { flex: 1 }]}
                 onPress={async () => {
+                  if (editingItem) {
+                    try {
+                      await api.updateMenuItem(editingItem.id, {
+                        name: editingItem.name.trim(),
+                        nameTa: editingItem.nameTa?.trim() || '',
+                        priceCents: editingItem.priceCents,
+                      });
+                      setEditingItem(null);
+                      loadAdmin();
+                      Alert.alert('Updated', 'Dish updated!');
+                    } catch (err) {
+                      Alert.alert('Error', err instanceof Error ? err.message : 'Unable to update item');
+                    }
+                    return;
+                  }
                   const rupees = Number(newItemPrice);
                   if (!newItemName.trim() || !rupees || rupees <= 0) {
                     Alert.alert('Invalid', 'Enter dish name and valid price in ₹');
@@ -282,6 +296,7 @@ export default function MobileAdminScreen() {
                   try {
                     await api.createMenuItem({
                       name: newItemName.trim(),
+                      nameTa: newItemNameTa.trim() || undefined,
                       categoryId: categories[0]?.id || 'mcat_starters',
                       kitchenStation: 'Main Kitchen',
                       description: '',
@@ -291,6 +306,7 @@ export default function MobileAdminScreen() {
                       isVeg: true,
                     });
                     setNewItemName('');
+                    setNewItemNameTa('');
                     setNewItemPrice('');
                     loadAdmin();
                     Alert.alert('Added', 'Menu item created!');
@@ -299,84 +315,150 @@ export default function MobileAdminScreen() {
                   }
                 }}
               >
-                <Text style={styles.primaryBtnText}>+ Add Dish</Text>
+                <Text style={styles.primaryBtnText}>
+                  {editingItem ? '💾 Save Dish Changes' : '+ Add Dish'}
+                </Text>
               </Pressable>
+              {editingItem && (
+                <Pressable
+                  style={[styles.secondaryBtn, { justifyContent: 'center' }]}
+                  onPress={() => setEditingItem(null)}
+                >
+                  <Text style={{ fontWeight: '700', fontSize: 12 }}>Cancel</Text>
+                </Pressable>
+              )}
             </View>
+          </View>
 
-            <View style={styles.card}>
-              <Text style={styles.heading}>🍽️ Menu Items ({filteredMenu.length})</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Search dish..."
-                value={menuSearch}
-                onChangeText={setMenuSearch}
-              />
-              {filteredMenu.map((item) => (
-                <View key={item.id} style={styles.listRow}>
+          <View style={styles.card}>
+            <Text style={styles.heading}>🍽️ Menu Items ({filteredMenu.length})</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Search dish..."
+              value={menuSearch}
+              onChangeText={setMenuSearch}
+            />
+            {filteredMenu.map((item) => (
+              <View key={item.id} style={styles.menuCard}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontWeight: '800', fontSize: 14 }}>
                       {item.isVeg ? '🟢' : '🔴'} {item.name}
+                      {item.nameTa ? ` · ${item.nameTa}` : ''}
                     </Text>
                     <Text style={styles.meta}>
                       {formatCurrency(item.priceCents)} · {item.kitchenStation}
                     </Text>
                   </View>
+                </View>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
                   <Pressable
-                    style={[styles.pillBtn, { backgroundColor: item.isAvailable ? '#dcfce7' : '#fee2e2' }]}
+                    style={[styles.miniBtn, { backgroundColor: '#ffd814' }]}
+                    onPress={() => setEditingItem(item)}
+                  >
+                    <Text style={styles.miniBtnText}>✏️ Edit</Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.miniBtn, { backgroundColor: '#e0f2fe' }]}
+                    onPress={async () => {
+                      setBusy(true);
+                      try {
+                        await api.aiValidateMenuItem(item.id, 'all');
+                        loadAdmin();
+                        Alert.alert('Gemini AI', `Validated ${item.name}`);
+                      } catch (err) {
+                        Alert.alert('AI Error', err instanceof Error ? err.message : 'AI validation failed');
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    <Text style={styles.miniBtnText}>🤖 AI Validate</Text>
+                  </Pressable>
+                  <Pressable
+                    style={[
+                      styles.miniBtn,
+                      { backgroundColor: item.isAvailable ? '#dcfce7' : '#fee2e2' },
+                    ]}
                     onPress={async () => {
                       await api.toggleMenuItemAvailability(item.id, !item.isAvailable);
                       loadAdmin();
                     }}
                   >
-                    <Text style={{ fontWeight: '800', fontSize: 11, color: item.isAvailable ? '#166534' : '#991b1b' }}>
-                      {item.isAvailable ? 'ENABLED' : 'DISABLED'}
+                    <Text
+                      style={[
+                        styles.miniBtnText,
+                        { color: item.isAvailable ? '#166534' : '#991b1b' },
+                      ]}
+                    >
+                      {item.isAvailable ? '✅ Enabled' : '⛔ Disabled'}
                     </Text>
                   </Pressable>
+                  <Pressable
+                    style={[styles.miniBtn, { backgroundColor: '#fce8e6' }]}
+                    onPress={() =>
+                      Alert.alert('Delete Dish?', `Remove ${item.name}?`, [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Delete',
+                          style: 'destructive',
+                          onPress: async () => {
+                            await api.deleteMenuItem(item.id);
+                            loadAdmin();
+                          },
+                        },
+                      ])
+                    }
+                  >
+                    <Text style={[styles.miniBtnText, { color: '#b12704' }]}>🗑️ Delete</Text>
+                  </Pressable>
                 </View>
-              ))}
-            </View>
-          </>
-        )}
+              </View>
+            ))}
+          </View>
+        </>
+      )}
 
-        {adminTab === 'tables' && (
-          <>
-            <View style={styles.card}>
-              <Text style={styles.heading}>+ Add Dining Table</Text>
-              <TextInput style={styles.input} placeholder="Table Number (e.g. T9)" value={newTableNum} onChangeText={setNewTableNum} />
-              <TextInput style={styles.input} placeholder="Zone (e.g. Main Hall)" value={newTableZone} onChangeText={setNewTableZone} />
-              <TextInput style={styles.input} placeholder="Seats" keyboardType="numeric" value={newTableCap} onChangeText={setNewTableCap} />
-              <Pressable
-                style={styles.primaryBtn}
-                onPress={async () => {
-                  if (!newTableNum.trim()) return;
-                  try {
-                    await api.createTable({
-                      tableNumber: newTableNum.trim(),
-                      zone: newTableZone.trim() || 'Main Hall',
-                      capacity: Math.max(1, Number(newTableCap || 4)),
-                    });
-                    setNewTableNum('');
-                    loadAdmin();
-                    Alert.alert('Added', 'Table created');
-                  } catch (err) {
-                    Alert.alert('Error', err instanceof Error ? err.message : 'Unable to add table');
-                  }
-                }}
-              >
-                <Text style={styles.primaryBtnText}>+ Create Table</Text>
-              </Pressable>
-            </View>
+      {adminTab === 'tables' && (
+        <>
+          <View style={styles.card}>
+            <Text style={styles.heading}>+ Add Dining Table</Text>
+            <TextInput style={styles.input} placeholder="Table Number (e.g. T9)" value={newTableNum} onChangeText={setNewTableNum} />
+            <TextInput style={styles.input} placeholder="Zone (e.g. Main Hall)" value={newTableZone} onChangeText={setNewTableZone} />
+            <TextInput style={styles.input} placeholder="Seats" keyboardType="numeric" value={newTableCap} onChangeText={setNewTableCap} />
+            <Pressable
+              style={styles.primaryBtn}
+              onPress={async () => {
+                if (!newTableNum.trim()) return;
+                try {
+                  await api.createTable({
+                    tableNumber: newTableNum.trim(),
+                    zone: newTableZone.trim() || 'Main Hall',
+                    capacity: Math.max(1, Number(newTableCap || 4)),
+                  });
+                  setNewTableNum('');
+                  loadAdmin();
+                  Alert.alert('Added', 'Table created');
+                } catch (err) {
+                  Alert.alert('Error', err instanceof Error ? err.message : 'Unable to add table');
+                }
+              }}
+            >
+              <Text style={styles.primaryBtnText}>+ Create Table</Text>
+            </Pressable>
+          </View>
 
-            <View style={styles.card}>
-              <Text style={styles.heading}>🪑 All Tables ({tables.length})</Text>
-              {tables.map((t) => (
-                <View key={t.id} style={styles.listRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ fontWeight: '800', fontSize: 15 }}>{t.tableNumber}</Text>
-                    <Text style={styles.meta}>
-                      {t.zone} · {t.capacity} seats · {t.status}
-                    </Text>
-                  </View>
+          <View style={styles.card}>
+            <Text style={styles.heading}>🪑 All Tables ({tables.length})</Text>
+            {tables.map((t) => (
+              <View key={t.id} style={styles.listRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontWeight: '800', fontSize: 15 }}>{t.tableNumber}</Text>
+                  <Text style={styles.meta}>
+                    {t.zone} · {t.capacity} seats · {t.status}
+                  </Text>
+                </View>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
                   {t.status !== 'AVAILABLE' && (
                     <Pressable
                       style={styles.releaseBtn}
@@ -388,109 +470,391 @@ export default function MobileAdminScreen() {
                       <Text style={{ fontWeight: '700', fontSize: 11, color: '#0f1111' }}>🔄 Set Available</Text>
                     </Pressable>
                   )}
-                </View>
-              ))}
-            </View>
-          </>
-        )}
-
-        {adminTab === 'staff' && (
-          <>
-            <View style={styles.card}>
-              <Text style={styles.heading}>+ Add Staff Member</Text>
-              <TextInput style={styles.input} placeholder="Full Name" value={newStaffName} onChangeText={setNewStaffName} />
-              <TextInput style={styles.input} placeholder="Email / Username" autoCapitalize="none" value={newStaffEmail} onChangeText={setNewStaffEmail} />
-              <TextInput style={styles.input} placeholder="Password" value={newStaffPass} onChangeText={setNewStaffPass} />
-              <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
-                {(['WAITER', 'CHEF', 'CASHIER', 'MANAGER'] as StaffRole[]).map((role) => (
                   <Pressable
-                    key={role}
-                    style={[styles.roleChip, newStaffRole === role && styles.roleChipActive]}
-                    onPress={() => setNewStaffRole(role)}
-                  >
-                    <Text style={{ fontWeight: '700', fontSize: 11, color: newStaffRole === role ? '#131921' : '#565959' }}>
-                      {role}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-              <Pressable
-                style={styles.primaryBtn}
-                onPress={async () => {
-                  if (!newStaffName.trim() || !newStaffEmail.trim()) return;
-                  try {
-                    await api.createStaff({
-                      name: newStaffName.trim(),
-                      email: newStaffEmail.trim(),
-                      password: newStaffPass || 'Demo1234!',
-                      role: newStaffRole,
-                      phone: '0000000000',
-                      aadharNumber: '0000-0000-0000',
-                      address: 'Restaurant',
-                      joiningDate: new Date().toISOString().slice(0, 10),
-                      baseSalaryCents: 1800000,
-                    });
-                    setNewStaffName('');
-                    setNewStaffEmail('');
-                    loadAdmin();
-                    Alert.alert('Added', 'Staff account created');
-                  } catch (err) {
-                    Alert.alert('Error', err instanceof Error ? err.message : 'Unable to add staff');
-                  }
-                }}
-              >
-                <Text style={styles.primaryBtnText}>+ Add Staff</Text>
-              </Pressable>
-            </View>
-
-            <View style={styles.card}>
-              <Text style={styles.heading}>👥 Staff Directory ({staffList.length})</Text>
-              {staffList.map((s) => (
-                <View key={s.id} style={styles.listRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ fontWeight: '800', fontSize: 14 }}>
-                      {s.name} ({s.role})
-                    </Text>
-                    <Text style={styles.meta}>
-                      {s.email} · PIN: {s.pinCode || '1234'}
-                    </Text>
-                  </View>
-                  <Pressable
-                    style={[styles.pillBtn, { backgroundColor: s.isActive !== false ? '#dcfce7' : '#fee2e2' }]}
+                    style={[styles.miniBtn, { backgroundColor: '#fce8e6' }]}
                     onPress={async () => {
-                      await api.updateStaff(s.id, { isActive: s.isActive === false });
+                      await api.deleteTable(t.id);
                       loadAdmin();
                     }}
                   >
-                    <Text style={{ fontWeight: '800', fontSize: 11, color: s.isActive !== false ? '#166534' : '#991b1b' }}>
-                      {s.isActive !== false ? 'ACTIVE' : 'INACTIVE'}
-                    </Text>
+                    <Text style={{ fontWeight: '700', fontSize: 11, color: '#b12704' }}>🗑️</Text>
                   </Pressable>
                 </View>
+              </View>
+            ))}
+          </View>
+        </>
+      )}
+
+      {adminTab === 'kitchens' && (
+        <>
+          <View style={styles.card}>
+            <Text style={styles.heading}>🍽️ Kitchen-to-Table Server Mode</Text>
+            <Pressable
+              disabled={busy}
+              style={[styles.modeBtn, serviceMode === 'WAITER_COLLECT' && styles.modeBtnActive]}
+              onPress={() =>
+                void updateSetting(
+                  { serviceMode: 'WAITER_COLLECT' },
+                  'Server mode set to Waiter Collect & Serve'
+                )
+              }
+            >
+              <Text style={styles.modeTitle}>🧑‍🍳 Waiter Collect &amp; Serve</Text>
+              <Text style={styles.modeSub}>Waiters pick up Dine-In orders directly from Kitchen</Text>
+            </Pressable>
+            <Pressable
+              disabled={busy}
+              style={[styles.modeBtn, serviceMode === 'SERVER_ASSISTANCE' && styles.modeBtnActive]}
+              onPress={() =>
+                void updateSetting(
+                  { serviceMode: 'SERVER_ASSISTANCE' },
+                  'Server mode set to Server Assistance Collect & Serve'
+                )
+              }
+            >
+              <Text style={styles.modeTitle}>🛎️ Server Assistance Collect &amp; Serve</Text>
+              <Text style={styles.modeSub}>All Kitchen-ready orders move to Server Delivery Queue</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.card}>
+            <Text style={styles.heading}>🍳 Kitchen Stations ({config?.kitchens.length || 0})</Text>
+            <TextInput style={styles.input} placeholder="Kitchen Name" value={newKitchenName} onChangeText={setNewKitchenName} />
+            <TextInput style={styles.input} placeholder="Prep Target (mins)" keyboardType="numeric" value={newKitchenTarget} onChangeText={setNewKitchenTarget} />
+            <Pressable
+              style={styles.primaryBtn}
+              onPress={async () => {
+                if (!newKitchenName.trim()) return;
+                await api.createKitchen({
+                  name: newKitchenName.trim(),
+                  prepTargetMinutes: Number(newKitchenTarget || 15),
+                });
+                setNewKitchenName('');
+                loadAdmin();
+              }}
+            >
+              <Text style={styles.primaryBtnText}>+ Add Kitchen Station</Text>
+            </Pressable>
+            {(config?.kitchens || []).map((k) => (
+              <View key={k.id} style={styles.listRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontWeight: '800', fontSize: 14 }}>{k.name}</Text>
+                  <Text style={styles.meta}>Target: {k.prepTargetMinutes} min</Text>
+                </View>
+                <Pressable
+                  style={[styles.miniBtn, { backgroundColor: '#fce8e6' }]}
+                  onPress={async () => {
+                    await api.deleteKitchen(k.id);
+                    loadAdmin();
+                  }}
+                >
+                  <Text style={{ fontWeight: '700', fontSize: 11, color: '#b12704' }}>Delete</Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        </>
+      )}
+
+      {adminTab === 'payments' && (
+        <>
+          <View style={styles.card}>
+            <Text style={styles.heading}>💳 Payment Modes</Text>
+            {(config?.paymentOptions || []).map((p) => (
+              <View key={p.id} style={styles.switchRow}>
+                <Text style={styles.switchLabel}>
+                  {p.icon} {p.label} ({p.method})
+                </Text>
+                <Switch
+                  value={p.isEnabled}
+                  onValueChange={async (val) => {
+                    await api.updatePaymentOption(p.method, { isEnabled: val });
+                    loadAdmin();
+                  }}
+                />
+              </View>
+            ))}
+          </View>
+
+          <View style={styles.card}>
+            <Text style={styles.heading}>📱 UPI &amp; Staff Alert Settings</Text>
+            <Text style={styles.label}>Merchant UPI ID (VPA)</Text>
+            <TextInput style={styles.input} value={upiVpa} onChangeText={setUpiVpa} placeholder="e.g. bistro@okicici" autoCapitalize="none" />
+            <Text style={styles.label}>UPI Merchant Display Name</Text>
+            <TextInput style={styles.input} value={upiName} onChangeText={setUpiName} placeholder="Merchant Name" />
+            <View style={styles.switchRow}>
+              <Text style={styles.switchLabel}>🔔 Staff Alert Tone</Text>
+              <Switch
+                value={bs?.enableStaffAlertTone ?? true}
+                onValueChange={(val) =>
+                  void updateSetting({ enableStaffAlertTone: val }, `Alert tone ${val ? 'enabled' : 'disabled'}`)
+                }
+              />
+            </View>
+            <View style={styles.switchRow}>
+              <Text style={styles.switchLabel}>📳 Staff Vibration Alerts</Text>
+              <Switch
+                value={bs?.enableStaffVibration ?? true}
+                onValueChange={(val) =>
+                  void updateSetting({ enableStaffVibration: val }, `Vibration ${val ? 'enabled' : 'disabled'}`)
+                }
+              />
+            </View>
+            <Pressable
+              style={styles.primaryBtn}
+              onPress={() =>
+                void updateSetting(
+                  { upiVpa: upiVpa.trim(), upiMerchantName: upiName.trim() },
+                  'UPI settings saved'
+                )
+              }
+            >
+              <Text style={styles.primaryBtnText}>💾 Save UPI Settings</Text>
+            </Pressable>
+          </View>
+        </>
+      )}
+
+      {adminTab === 'coupons' && (
+        <>
+          <View style={styles.card}>
+            <Text style={styles.heading}>🏷️ Coupons &amp; GST Rate</Text>
+            <View style={styles.switchRow}>
+              <Text style={styles.switchLabel}>Enable Coupons</Text>
+              <Switch
+                value={bs?.enableCoupons ?? true}
+                onValueChange={(val) =>
+                  void updateSetting({ enableCoupons: val }, `Coupons ${val ? 'enabled' : 'disabled'}`)
+                }
+              />
+            </View>
+            <View style={styles.switchRow}>
+              <Text style={styles.switchLabel}>Enable Custom Discount</Text>
+              <Switch
+                value={bs?.enableCustomDiscount ?? true}
+                onValueChange={(val) =>
+                  void updateSetting({ enableCustomDiscount: val }, `Custom discount ${val ? 'enabled' : 'disabled'}`)
+                }
+              />
+            </View>
+            <Text style={styles.label}>GST % (applies to all menu items)</Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TextInput style={[styles.input, { flex: 1 }]} keyboardType="numeric" value={gstPercent} onChangeText={setGstPercent} />
+              <Pressable
+                style={styles.releaseBtn}
+                onPress={async () => {
+                  const bps = Math.round(Number(gstPercent || 0) * 100);
+                  await api.applyGstToAllMenu(bps);
+                  loadAdmin();
+                  Alert.alert('Applied', `GST ${gstPercent}% applied to all menu items`);
+                }}
+              >
+                <Text style={{ fontWeight: '800', fontSize: 12 }}>Apply GST</Text>
+              </Pressable>
+            </View>
+          </View>
+
+          <View style={styles.card}>
+            <Text style={styles.heading}>+ Add Coupon</Text>
+            <TextInput style={styles.input} placeholder="Coupon Code (e.g. SAVE10)" autoCapitalize="characters" value={newCouponCode} onChangeText={setNewCouponCode} />
+            <TextInput style={styles.input} placeholder="Discount % (e.g. 10)" keyboardType="numeric" value={newCouponVal} onChangeText={setNewCouponVal} />
+            <Pressable
+              style={styles.primaryBtn}
+              onPress={async () => {
+                if (!newCouponCode.trim()) return;
+                await api.createCoupon({
+                  code: newCouponCode.trim().toUpperCase(),
+                  discountType: 'PERCENT',
+                  value: Number(newCouponVal || 10),
+                });
+                setNewCouponCode('');
+                loadAdmin();
+              }}
+            >
+              <Text style={styles.primaryBtnText}>+ Create Coupon</Text>
+            </Pressable>
+            {(config?.coupons || []).map((c) => (
+              <View key={c.id} style={styles.listRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontWeight: '800' }}>{c.code}</Text>
+                  <Text style={styles.meta}>
+                    {c.discountType === 'PERCENT' ? `${c.value}%` : formatCurrency(c.value)} · {c.isEnabled ? 'Active' : 'Disabled'}
+                  </Text>
+                </View>
+                <Pressable
+                  style={[styles.miniBtn, { backgroundColor: '#fce8e6' }]}
+                  onPress={async () => {
+                    await api.deleteCoupon(c.id);
+                    loadAdmin();
+                  }}
+                >
+                  <Text style={{ fontWeight: '700', fontSize: 11, color: '#b12704' }}>Delete</Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        </>
+      )}
+
+      {adminTab === 'bill' && (
+        <View style={styles.card}>
+          <Text style={styles.heading}>🖨️ Bill Print Words &amp; Details</Text>
+          <Text style={styles.label}>Restaurant Name</Text>
+          <TextInput style={styles.input} value={restName} onChangeText={setRestName} />
+          <Text style={styles.label}>Invoice Title</Text>
+          <TextInput style={styles.input} value={invoiceTitle} onChangeText={setInvoiceTitle} />
+          <Text style={styles.label}>Phone</Text>
+          <TextInput style={styles.input} value={phone} onChangeText={setPhone} />
+          <Text style={styles.label}>Address</Text>
+          <TextInput style={styles.input} value={address} onChangeText={setAddress} />
+          <Text style={styles.label}>GSTIN</Text>
+          <TextInput style={styles.input} value={gstin} onChangeText={setGstin} />
+          <Text style={styles.label}>Receipt Footer Text</Text>
+          <TextInput style={styles.input} value={footerText} onChangeText={setFooterText} />
+          <View style={styles.switchRow}>
+            <Text style={styles.switchLabel}>Enable Bill Print</Text>
+            <Switch
+              value={bs?.enableBillPrint ?? true}
+              onValueChange={(val) =>
+                void updateSetting({ enableBillPrint: val }, `Bill print ${val ? 'enabled' : 'disabled'}`)
+              }
+            />
+          </View>
+          <Pressable
+            disabled={busy}
+            style={styles.primaryBtn}
+            onPress={() =>
+              void updateSetting(
+                {
+                  restaurantName: restName.trim(),
+                  invoiceTitle: invoiceTitle.trim(),
+                  phone: phone.trim(),
+                  addressLine: address.trim(),
+                  gstin: gstin.trim(),
+                  footerText: footerText.trim(),
+                },
+                'Bill print details saved'
+              )
+            }
+          >
+            <Text style={styles.primaryBtnText}>💾 Save Bill Print Settings</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {adminTab === 'staff' && (
+        <>
+          <View style={styles.card}>
+            <Text style={styles.heading}>+ Add Staff Member</Text>
+            <TextInput style={styles.input} placeholder="Full Name" value={newStaffName} onChangeText={setNewStaffName} />
+            <TextInput style={styles.input} placeholder="Email / Username" autoCapitalize="none" value={newStaffEmail} onChangeText={setNewStaffEmail} />
+            <TextInput style={styles.input} placeholder="Password" value={newStaffPass} onChangeText={setNewStaffPass} />
+            <TextInput style={styles.input} placeholder="4-digit Mobile PIN (e.g. 1234)" keyboardType="numeric" maxLength={4} value={newStaffPin} onChangeText={setNewStaffPin} />
+            <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+              {(['WAITER', 'CHEF', 'CASHIER', 'MANAGER'] as StaffRole[]).map((role) => (
+                <Pressable
+                  key={role}
+                  style={[styles.roleChip, newStaffRole === role && styles.roleChipActive]}
+                  onPress={() => setNewStaffRole(role)}
+                >
+                  <Text style={{ fontWeight: '700', fontSize: 11, color: newStaffRole === role ? '#131921' : '#565959' }}>
+                    {role}
+                  </Text>
+                </Pressable>
               ))}
             </View>
+            <Pressable
+              style={styles.primaryBtn}
+              onPress={async () => {
+                if (!newStaffName.trim() || !newStaffEmail.trim()) return;
+                try {
+                  await api.createStaff({
+                    name: newStaffName.trim(),
+                    email: newStaffEmail.trim(),
+                    password: newStaffPass || 'Demo1234!',
+                    role: newStaffRole,
+                    phone: '0000000000',
+                    aadharNumber: '0000-0000-0000',
+                    address: 'Restaurant',
+                    joiningDate: new Date().toISOString().slice(0, 10),
+                    baseSalaryCents: 1800000,
+                  });
+                  setNewStaffName('');
+                  setNewStaffEmail('');
+                  loadAdmin();
+                  Alert.alert('Added', 'Staff account created');
+                } catch (err) {
+                  Alert.alert('Error', err instanceof Error ? err.message : 'Unable to add staff');
+                }
+              }}
+            >
+              <Text style={styles.primaryBtnText}>+ Add Staff</Text>
+            </Pressable>
+          </View>
 
-            <View style={styles.card}>
-              <Text style={styles.heading}>📜 Recent Staff Activity</Text>
-              {logs.length === 0 ? (
-                <Text style={styles.meta}>No activity logs recorded yet.</Text>
-              ) : (
-                logs.map((l) => (
-                  <View key={l.id} style={styles.listRow}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ fontWeight: '700', fontSize: 13 }}>
-                        {l.staffName} · {l.action} ({l.source})
-                      </Text>
-                      <Text style={styles.meta}>{l.details || l.createdAt}</Text>
-                    </View>
+          <View style={styles.card}>
+            <Text style={styles.heading}>👥 User Database ({staffList.length})</Text>
+            {staffList.map((s) => (
+              <View key={s.id} style={styles.listRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontWeight: '800', fontSize: 14 }}>
+                    {s.name} ({s.role})
+                  </Text>
+                  <Text style={styles.meta}>
+                    {s.email} · PIN: {s.pinCode || '1234'}
+                  </Text>
+                </View>
+                <Pressable
+                  style={[styles.pillBtn, { backgroundColor: s.isActive !== false ? '#dcfce7' : '#fee2e2' }]}
+                  onPress={async () => {
+                    await api.updateStaff(s.id, { isActive: s.isActive === false });
+                    loadAdmin();
+                  }}
+                >
+                  <Text style={{ fontWeight: '800', fontSize: 11, color: s.isActive !== false ? '#166534' : '#991b1b' }}>
+                    {s.isActive !== false ? 'ACTIVE' : 'INACTIVE'}
+                  </Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+
+          <View style={styles.card}>
+            <Text style={styles.heading}>💵 Payroll Records ({payroll.length})</Text>
+            {payroll.length === 0 ? (
+              <Text style={styles.meta}>No payroll records yet.</Text>
+            ) : (
+              payroll.map((p) => (
+                <View key={p.id} style={styles.listRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontWeight: '800', fontSize: 13 }}>
+                      {p.staffName} · {p.payMonth}
+                    </Text>
+                    <Text style={styles.meta}>
+                      Net: {formatCurrency(p.netPayCents)} · {p.status}
+                    </Text>
                   </View>
-                ))
-              )}
-            </View>
-          </>
-        )}
+                  {p.status !== 'PAID' && (
+                    <Pressable
+                      style={styles.releaseBtn}
+                      onPress={async () => {
+                        await api.markPayrollPaid(p.id);
+                        loadAdmin();
+                      }}
+                    >
+                      <Text style={{ fontWeight: '700', fontSize: 11 }}>Mark Paid</Text>
+                    </Pressable>
+                  )}
+                </View>
+              ))
+            )}
+          </View>
+        </>
+      )}
 
-        {adminTab === 'reports' && (
+      {adminTab === 'activity' && (
+        <>
           <View style={styles.card}>
             <Text style={styles.heading}>📊 Today&apos;s Sales Report</Text>
             {!report ? (
@@ -517,19 +881,64 @@ export default function MobileAdminScreen() {
                     <Text style={styles.meta}>Gross Sales</Text>
                   </View>
                 </View>
-                <Text style={[styles.heading, { fontSize: 14, marginTop: 6 }]}>Payment Breakdown</Text>
-                {Object.entries(report.byPaymentMethod).map(([method, cents]) => (
-                  <View key={method} style={styles.listRow}>
-                    <Text style={{ fontWeight: '700' }}>{method}</Text>
-                    <Text style={{ fontWeight: '800', color: '#007600' }}>{formatCurrency(cents)}</Text>
-                  </View>
-                ))}
               </View>
             )}
           </View>
-        )}
-      </ScrollView>
-    </View>
+
+          <View style={styles.card}>
+            <Text style={styles.heading}>⚡ Staff Efficiency ({metrics.length})</Text>
+            {metrics.map((m) => (
+              <View key={m.staffId} style={styles.listRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontWeight: '800', fontSize: 13 }}>
+                    {m.name} ({m.role})
+                  </Text>
+                  <Text style={styles.meta}>
+                    Orders: {m.ordersToday} · Revenue: {formatCurrency(m.revenueTodayCents)}
+                  </Text>
+                </View>
+              </View>
+            ))}
+          </View>
+
+          <View style={styles.card}>
+            <Text style={styles.heading}>📜 Recent Staff Activity</Text>
+            {logs.map((l) => (
+              <View key={l.id} style={styles.listRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontWeight: '700', fontSize: 13 }}>
+                    {l.staffName} · {l.action} ({l.source})
+                  </Text>
+                  <Text style={styles.meta}>{l.details || l.createdAt}</Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        </>
+      )}
+
+      {adminTab === 'mobile' && (
+        <View style={styles.card}>
+          <Text style={styles.heading}>📱 Mobile App &amp; Direct APK</Text>
+          <Text style={styles.meta}>Download or share the latest BistroPOS Android APK:</Text>
+          <Text style={{ fontSize: 12, color: '#007185', fontWeight: '700' }}>{APK_URL}</Text>
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+            <Pressable
+              style={[styles.primaryBtn, { flex: 1 }]}
+              onPress={() => void Linking.openURL(APK_URL)}
+            >
+              <Text style={styles.primaryBtnText}>⬇️ Download APK</Text>
+            </Pressable>
+            <Pressable
+              style={[styles.secondaryBtn, { flex: 1, alignItems: 'center', justifyContent: 'center' }]}
+              onPress={() => void Share.share({ message: `BistroPOS Android APK: ${APK_URL}` })}
+            >
+              <Text style={{ fontWeight: '800', fontSize: 12 }}>📤 Share Link</Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
+    </ScrollView>
   );
 }
 
@@ -537,16 +946,23 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#eaeded' },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, gap: 8 },
   emptyTitle: { fontSize: 18, fontWeight: '800', color: '#0f1111' },
-  subTabBar: { maxHeight: 52, backgroundColor: '#232f3e' },
-  subTabBtn: {
+  headerCard: { gap: 10 },
+  panelTitle: { fontSize: 22, fontWeight: '800', color: '#0f1111' },
+  pillWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  navPill: {
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#d5d9d9',
+    borderRadius: 20,
     paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 16,
-    backgroundColor: '#37475a',
+    paddingVertical: 8,
   },
-  subTabBtnActive: { backgroundColor: '#febd69' },
-  subTabText: { color: '#fff', fontWeight: '700', fontSize: 12 },
-  subTabTextActive: { color: '#131921', fontWeight: '800' },
+  navPillActive: {
+    backgroundColor: '#ffd814',
+    borderColor: '#f08804',
+  },
+  navPillText: { fontSize: 13, fontWeight: '700', color: '#0f1111' },
+  navPillTextActive: { fontWeight: '800', color: '#0f1111' },
   card: {
     backgroundColor: '#fff',
     borderRadius: 10,
@@ -554,6 +970,11 @@ const styles = StyleSheet.create({
     gap: 8,
     borderWidth: 1,
     borderColor: '#d5d9d9',
+  },
+  menuCard: {
+    borderTopWidth: 1,
+    borderColor: '#f0f0f0',
+    paddingTop: 10,
   },
   heading: { fontSize: 16, fontWeight: '800', color: '#0f1111' },
   label: { fontSize: 12, fontWeight: '700', color: '#565959', marginTop: 2 },
@@ -575,6 +996,16 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   primaryBtnText: { fontWeight: '800', color: '#0f1111', fontSize: 13 },
+  secondaryBtn: {
+    backgroundColor: '#f0f2f2',
+    borderWidth: 1,
+    borderColor: '#d5d9d9',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  miniBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 },
+  miniBtnText: { fontWeight: '700', fontSize: 11, color: '#0f1111' },
   modeBtn: {
     borderWidth: 1,
     borderColor: '#d5d9d9',
