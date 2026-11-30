@@ -5,9 +5,14 @@
     "version": "1.0.0",
     "scheme": "bistropos",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "android": {
-      "package": "com.bistropos.mobile"
+      "package": "com.bistropos.mobile",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#131921"
+      }
     },
     "web": {
       "bundler": "metro"

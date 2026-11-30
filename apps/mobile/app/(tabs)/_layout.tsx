@@ -1,15 +1,18 @@
 import { Tabs, useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useMobileStore } from '../../src/store';
 
 export default function TabsLayout() {
   const { activeOrder, user, lockApp } = useMobileStore();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [railOpen, setRailOpen] = useState(false);
   const count = activeOrder?.items.reduce((s, i) => s + i.quantity, 0) ?? 0;
   const canSeeStock = user?.role === 'MANAGER' || user?.role === 'CHEF';
   const isManager = user?.role === 'MANAGER';
+  const bottomPad = Math.max(8, insets.bottom);
 
   return (
     <View style={{ flex: 1 }}>
@@ -28,7 +31,14 @@ export default function TabsLayout() {
           ),
           tabBarActiveTintColor: '#007185',
           tabBarInactiveTintColor: '#565959',
-          tabBarStyle: { height: 62, paddingBottom: 6, paddingTop: 4, borderTopWidth: 1, borderTopColor: '#d5d9d9' },
+          tabBarStyle: {
+            height: 58 + bottomPad,
+            paddingBottom: bottomPad,
+            paddingTop: 6,
+            borderTopWidth: 1,
+            borderTopColor: '#d5d9d9',
+            backgroundColor: '#ffffff',
+          },
           tabBarLabelStyle: { fontSize: 12, fontWeight: '800' },
         }}
       >

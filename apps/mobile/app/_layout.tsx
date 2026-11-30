@@ -1,6 +1,8 @@
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect } from 'react';
+import { Alert, BackHandler, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { LockScreen } from '../src/LockScreen';
 import { MobileStoreProvider, useMobileStore } from '../src/store';
 
@@ -24,6 +26,28 @@ function StatusBanner() {
 
 function AppContent() {
   const { isUnlocked } = useMobileStore();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (isUnlocked && router.canGoBack()) {
+        return false;
+      }
+      Alert.alert(
+        'Exit BistroPOS?',
+        'Are you sure you want to close the app?',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Exit', style: 'destructive', onPress: () => BackHandler.exitApp() },
+        ],
+        { cancelable: true }
+      );
+      return true;
+    });
+    return () => sub.remove();
+  }, [isUnlocked, router]);
+
   if (!isUnlocked) {
     return <LockScreen />;
   }
@@ -47,10 +71,12 @@ function AppContent() {
 
 export default function RootLayout() {
   return (
-    <MobileStoreProvider>
-      <StatusBar style="light" />
-      <AppContent />
-    </MobileStoreProvider>
+    <SafeAreaProvider>
+      <MobileStoreProvider>
+        <StatusBar style="light" />
+        <AppContent />
+      </MobileStoreProvider>
+    </SafeAreaProvider>
   );
 }
 
