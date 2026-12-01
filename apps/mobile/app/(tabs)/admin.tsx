@@ -90,9 +90,12 @@ export default function MobileAdminScreen() {
   const [recipesMap, setRecipesMap] = useState<Record<string, DishIngredient[]>>({});
 
   // Tables state
-  const [newTableNum, setNewTableNum] = useState('');
+  const [newTableNum, setNewTableNum] = useState('TB-1');
   const [newTableZone, setNewTableZone] = useState('Main Hall');
   const [newTableCap, setNewTableCap] = useState('4');
+  const [newTableCount, setNewTableCount] = useState('1');
+  const [editingTable, setEditingTable] = useState<DiningTable | null>(null);
+  const [githubPat, setGithubPat] = useState('');
 
   // Kitchens state
   const [newKitchenName, setNewKitchenName] = useState('');
@@ -500,30 +503,113 @@ export default function MobileAdminScreen() {
       {adminTab === 'tables' && (
         <>
           <View style={styles.card}>
-            <Text style={styles.heading}>+ Add Dining Table</Text>
-            <TextInput style={styles.input} placeholder="Table Number (e.g. T9)" value={newTableNum} onChangeText={setNewTableNum} />
-            <TextInput style={styles.input} placeholder="Zone (e.g. Main Hall)" value={newTableZone} onChangeText={setNewTableZone} />
-            <TextInput style={styles.input} placeholder="Seats" keyboardType="numeric" value={newTableCap} onChangeText={setNewTableCap} />
-            <Pressable
-              style={styles.primaryBtn}
-              onPress={async () => {
-                if (!newTableNum.trim()) return;
-                try {
-                  await api.createTable({
-                    tableNumber: newTableNum.trim(),
-                    zone: newTableZone.trim() || 'Main Hall',
-                    capacity: Math.max(1, Number(newTableCap || 4)),
-                  });
-                  setNewTableNum('');
-                  loadAdmin();
-                  Alert.alert('Added', 'Table created');
-                } catch (err) {
-                  Alert.alert('Error', err instanceof Error ? err.message : 'Unable to add table');
+            <Text style={styles.heading}>
+              {editingTable
+                ? `✏️ Edit Table: ${editingTable.tableNumber}`
+                : '+ Add Dining Table (Single or Bulk Incremental)'}
+            </Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Starting Table Number (e.g. TB-1 or T9)"
+              value={editingTable ? editingTable.tableNumber : newTableNum}
+              onChangeText={(v) =>
+                editingTable ? setEditingTable({ ...editingTable, tableNumber: v }) : setNewTableNum(v)
+              }
+            />
+            <TextInput
+              style={styles.input}
+              placeholder="Zone (e.g. Main Hall)"
+              value={editingTable ? editingTable.zone : newTableZone}
+              onChangeText={(v) =>
+                editingTable ? setEditingTable({ ...editingTable, zone: v }) : setNewTableZone(v)
+              }
+            />
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <TextInput
+                style={[styles.input, { flex: 1 }]}
+                placeholder="Seats"
+                keyboardType="numeric"
+                value={editingTable ? String(editingTable.capacity) : newTableCap}
+                onChangeText={(v) =>
+                  editingTable
+                    ? setEditingTable({ ...editingTable, capacity: Math.max(1, Number(v || 4)) })
+                    : setNewTableCap(v)
                 }
-              }}
-            >
-              <Text style={styles.primaryBtnText}>+ Create Table</Text>
-            </Pressable>
+              />
+              {!editingTable && (
+                <TextInput
+                  style={[styles.input, { flex: 1 }]}
+                  placeholder="How Many (e.g. 5)"
+                  keyboardType="numeric"
+                  value={newTableCount}
+                  onChangeText={setNewTableCount}
+                />
+              )}
+            </View>
+            {editingTable && (
+              <View style={styles.switchRow}>
+                <Text style={styles.switchLabel}>Table Active</Text>
+                <Switch
+                  value={editingTable.isActive}
+                  onValueChange={(val) => setEditingTable({ ...editingTable, isActive: val })}
+                />
+              </View>
+            )}
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable
+                style={[styles.primaryBtn, { flex: 1 }]}
+                onPress={async () => {
+                  if (editingTable) {
+                    try {
+                      await api.updateTable(editingTable.id, {
+                        tableNumber: editingTable.tableNumber.trim(),
+                        zone: editingTable.zone.trim() || 'Main Hall',
+                        capacity: Math.max(1, Number(editingTable.capacity || 4)),
+                        isActive: editingTable.isActive,
+                      });
+                      setEditingTable(null);
+                      loadAdmin();
+                      Alert.alert('Updated', 'Table updated!');
+                    } catch (err) {
+                      Alert.alert('Error', err instanceof Error ? err.message : 'Unable to update table');
+                    }
+                    return;
+                  }
+                  if (!newTableNum.trim()) {
+                    Alert.alert('Required', 'Enter a starting table number (e.g. TB-1)');
+                    return;
+                  }
+                  try {
+                    const count = Math.max(1, Number(newTableCount || 1));
+                    const res = await api.createTable({
+                      tableNumber: newTableNum.trim(),
+                      zone: newTableZone.trim() || 'Main Hall',
+                      capacity: Math.max(1, Number(newTableCap || 4)),
+                      count,
+                    });
+                    setNewTableNum('');
+                    setNewTableCount('1');
+                    loadAdmin();
+                    const createdCount = res.tables?.length ?? 1;
+                    Alert.alert('Added', `Created ${createdCount} table(s)!`);
+                  } catch (err) {
+                    Alert.alert('Error', err instanceof Error ? err.message : 'Unable to add table');
+                  }
+                }}
+              >
+                <Text style={styles.primaryBtnText}>
+                  {editingTable ? '💾 Save Table' : '+ Create Table(s)'}
+                </Text>
+              </Pressable>
+              {editingTable && (
+                <Pressable
+                  style={[styles.secondaryBtn, { justifyContent: 'center' }]}
+                  onPress={() => setEditingTable(null)}
+                >
+                  <Text style={{ fontWeight: '700', fontSize: 12 }}>Cancel</Text>
+                </Pressable>
+              )}
+            </View>
           </View>
 
           <View style={styles.card}>
@@ -531,12 +617,20 @@ export default function MobileAdminScreen() {
             {tables.map((t) => (
               <View key={t.id} style={styles.listRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={{ fontWeight: '800', fontSize: 15 }}>{t.tableNumber}</Text>
+                  <Text style={{ fontWeight: '800', fontSize: 15 }}>
+                    {t.tableNumber} {!t.isActive ? '(Inactive)' : ''}
+                  </Text>
                   <Text style={styles.meta}>
                     {t.zone} · {t.capacity} seats · {t.status}
                   </Text>
                 </View>
-                <View style={{ flexDirection: 'row', gap: 6 }}>
+                <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                  <Pressable
+                    style={[styles.miniBtn, { backgroundColor: '#ffd814' }]}
+                    onPress={() => setEditingTable(t)}
+                  >
+                    <Text style={styles.miniBtnText}>✏️</Text>
+                  </Pressable>
                   {t.status !== 'AVAILABLE' && (
                     <Pressable
                       style={styles.releaseBtn}
@@ -545,7 +639,7 @@ export default function MobileAdminScreen() {
                         loadAdmin();
                       }}
                     >
-                      <Text style={{ fontWeight: '700', fontSize: 11, color: '#0f1111' }}>🔄 Set Available</Text>
+                      <Text style={{ fontWeight: '700', fontSize: 11, color: '#0f1111' }}>🔄 Free</Text>
                     </Pressable>
                   )}
                   <Pressable
@@ -1230,13 +1324,21 @@ export default function MobileAdminScreen() {
               <Text style={{ fontWeight: '800', fontSize: 12 }}>📤 Share Link</Text>
             </Pressable>
           </View>
+          <TextInput
+            style={styles.input}
+            placeholder="GitHub Token (optional if set on server)"
+            secureTextEntry
+            autoCapitalize="none"
+            value={githubPat}
+            onChangeText={setGithubPat}
+          />
           <Pressable
             disabled={busy}
             style={[styles.secondaryBtn, { alignItems: 'center', marginTop: 4 }]}
             onPress={async () => {
               setBusy(true);
               try {
-                const res = await api.triggerApkBuild();
+                const res = await api.triggerApkBuild(githubPat.trim() || undefined);
                 Alert.alert('APK Build', res.message);
                 loadAdmin();
               } catch (err) {
@@ -1297,16 +1399,51 @@ export default function MobileAdminScreen() {
                 <Text style={styles.switchLabel}>Auto-Backup Enabled</Text>
                 <Switch
                   value={backupSettings.autoBackupEnabled}
-                  onValueChange={async (val) => {
-                    const res = await api.updateBackupSettings({ autoBackupEnabled: val });
-                    setBackupSettings(res.settings);
-                  }}
+                  onValueChange={(val) =>
+                    setBackupSettings({ ...backupSettings, autoBackupEnabled: val })
+                  }
                 />
               </View>
-              <Text style={styles.meta}>
-                Full Code+DB: every {backupSettings.fullBackupIntervalHours}h · Database: every{' '}
-                {backupSettings.dbBackupIntervalHours}h
-              </Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.label}>Full Code+DB (hrs)</Text>
+                  <TextInput
+                    style={styles.input}
+                    keyboardType="numeric"
+                    value={String(backupSettings.fullBackupIntervalHours)}
+                    onChangeText={(v) =>
+                      setBackupSettings({
+                        ...backupSettings,
+                        fullBackupIntervalHours: Math.max(1, Number(v || 12)),
+                      })
+                    }
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.label}>DB Backup (hrs)</Text>
+                  <TextInput
+                    style={styles.input}
+                    keyboardType="numeric"
+                    value={String(backupSettings.dbBackupIntervalHours)}
+                    onChangeText={(v) =>
+                      setBackupSettings({
+                        ...backupSettings,
+                        dbBackupIntervalHours: Math.max(1, Number(v || 4)),
+                      })
+                    }
+                  />
+                </View>
+              </View>
+              <Pressable
+                style={styles.primaryBtn}
+                onPress={async () => {
+                  const res = await api.updateBackupSettings(backupSettings);
+                  setBackupSettings(res.settings);
+                  Alert.alert('Saved', 'Auto-backup schedule saved!');
+                }}
+              >
+                <Text style={styles.primaryBtnText}>💾 Save Backup Schedule</Text>
+              </Pressable>
             </View>
           )}
 
