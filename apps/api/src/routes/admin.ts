@@ -688,33 +688,33 @@ export function createAdminRouter(db: DatabaseSync): Router {
     }
 
     if (mode === 'all' || mode === 'image') {
-      let imageValid = nextImg.startsWith('data:image/');
-      if (!imageValid && /^https?:\/\//i.test(nextImg)) {
-        try {
-          const imgRes = await fetch(nextImg, { method: 'HEAD', signal: AbortSignal.timeout(4000) });
-          imageValid = imgRes.ok;
-        } catch {
-          imageValid = false;
-        }
-      }
-      if (!imageValid) {
-        if (lower.includes('briyani') || lower.includes('biryani') || lower.includes('kushka')) {
+      const isCustomUpload = nextImg.startsWith('data:image/');
+      if (!isCustomUpload) {
+        if (lower.includes('65') && (lower.includes('briyani') || lower.includes('biryani'))) {
+          nextImg = 'https://images.unsplash.com/photo-1633945274405-b6c8069047b0?w=600';
+        } else if (lower.includes('briyani') || lower.includes('biryani') || lower.includes('kushka')) {
           nextImg = 'https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?w=600';
+        } else if (lower.includes('meals')) {
+          nextImg = 'https://images.unsplash.com/photo-1585937421612-70a008356fbe?w=600';
+        } else if (lower.includes('egg')) {
+          nextImg = 'https://images.unsplash.com/photo-1510693206972-df098062cb71?w=600';
         } else if (lower.includes('noodles')) {
           nextImg = 'https://images.unsplash.com/photo-1585032226651-759b368d7246?w=600';
         } else if (lower.includes('rice')) {
           nextImg = 'https://images.unsplash.com/photo-1603133872878-684f208fb84b?w=600';
         } else if (lower.includes('paneer')) {
           nextImg = 'https://images.unsplash.com/photo-1631452180519-c014fe946bc7?w=600';
-        } else if (lower.includes('chicken') || lower.includes('lollipop')) {
+        } else if (lower.includes('gobi') || lower.includes('mushroom')) {
+          nextImg = 'https://images.unsplash.com/photo-1601050690597-df0568f70950?w=600';
+        } else if (lower.includes('lollipop') || lower.includes('65') || lower.includes('chicken')) {
           nextImg = 'https://images.unsplash.com/photo-1610057099443-fde8c4d50f91?w=600';
         } else {
           nextImg = 'https://images.unsplash.com/photo-1546833999-b9f581a1996d?w=600';
         }
         db.prepare('UPDATE menu_items SET image_url = ? WHERE id = ?').run(nextImg, id);
-        report.push('Image replaced with verified dish photo');
+        report.push('Image updated with matched dish photo');
       } else {
-        report.push('Image verified OK');
+        report.push('Custom uploaded image preserved');
       }
     }
 

@@ -46,7 +46,7 @@ function readImageAsDataUrl(file: File, maxDim = 512): Promise<string> {
           return;
         }
         ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/png'));
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
       };
       img.onerror = () => resolve(dataUrl);
       img.src = dataUrl;
@@ -1087,21 +1087,28 @@ export default function AdminPage() {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  await api.updateMenuItem(editingMenuItem.id, {
-                    categoryId: editingMenuItem.categoryId,
-                    name: editingMenuItem.name,
-                    nameTa: editingMenuItem.nameTa || '',
-                    kitchenStation: editingMenuItem.kitchenStation || 'Main Kitchen',
-                    description: editingMenuItem.description,
-                    imageUrl: editingMenuItem.imageUrl,
-                    priceCents: editingMenuItem.priceCents,
-                    taxRateBps: editingMenuItem.taxRateBps,
-                    isVeg: editingMenuItem.isVeg,
-                    isAvailable: editingMenuItem.isAvailable,
-                  });
-                  setEditingMenuItem(null);
-                  await loadAll();
-                  notify(`Updated dish "${editingMenuItem.name}"`);
+                  try {
+                    const updated = await api.updateMenuItem(editingMenuItem.id, {
+                      categoryId: editingMenuItem.categoryId,
+                      name: editingMenuItem.name,
+                      nameTa: editingMenuItem.nameTa || '',
+                      kitchenStation: editingMenuItem.kitchenStation || 'Main Kitchen',
+                      description: editingMenuItem.description,
+                      imageUrl: editingMenuItem.imageUrl,
+                      priceCents: editingMenuItem.priceCents,
+                      taxRateBps: editingMenuItem.taxRateBps,
+                      isVeg: editingMenuItem.isVeg,
+                      isAvailable: editingMenuItem.isAvailable,
+                    });
+                    setMenuItems((prev) =>
+                      prev.map((m) => (m.id === updated.item.id ? updated.item : m))
+                    );
+                    setEditingMenuItem(null);
+                    await loadAll();
+                    notify(`Updated dish "${updated.item.name}"`);
+                  } catch (err) {
+                    notify(err instanceof Error ? `Save failed: ${err.message}` : 'Failed to save dish');
+                  }
                 }}
                 className="card"
                 style={{ width: '100%', maxWidth: 620, maxHeight: '90vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}
@@ -1179,7 +1186,8 @@ export default function AdminPage() {
                             const f = e.target.files?.[0];
                             if (!f) return;
                             const url = await readImageAsDataUrl(f, 512);
-                            setEditingMenuItem({ ...editingMenuItem, imageUrl: url });
+                            setEditingMenuItem((prev) => (prev ? { ...prev, imageUrl: url } : prev));
+                            notify('Image selected — click Save Changes to apply');
                           }}
                         />
                       </label>

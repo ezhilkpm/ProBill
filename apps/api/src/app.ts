@@ -9,7 +9,7 @@ import { createStockRouter } from './routes/stock.js';
 export function createApp(db: DatabaseSync): Express {
   const app = express();
   app.use(cors());
-  app.use(express.json());
+  app.use(express.json({ limit: '10mb' }));
 
   app.get('/health', (_req, res) => {
     res.json({ ok: true, service: '@amazon-model/api (Restaurant Billing)' });
