@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import zlib from 'node:zlib';
 import { Router } from 'express';
 import type {
   ApkBuildStatus,
@@ -94,6 +95,142 @@ function pruneOldBackups(db: DatabaseSync, retentionCount: number): void {
   }
 }
 
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(buf: Buffer): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function createZipBuffer(entries: Array<{ name: string; data: Buffer }>): Buffer {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name.replace(/\\/g, '/'), 'utf8');
+    const crc = crc32(entry.data);
+    const compressed = zlib.deflateRawSync(entry.data, { level: 6 });
+
+    const local = Buffer.alloc(30 + nameBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt16LE(0, 10);
+    local.writeUInt16LE(0, 12);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(compressed.length, 18);
+    local.writeUInt32LE(entry.data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    local.writeUInt16LE(0, 28);
+    nameBuf.copy(local, 30);
+
+    const central = Buffer.alloc(46 + nameBuf.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt16LE(0, 12);
+    central.writeUInt16LE(0, 14);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(compressed.length, 20);
+    central.writeUInt32LE(entry.data.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt16LE(0, 30);
+    central.writeUInt16LE(0, 32);
+    central.writeUInt16LE(0, 34);
+    central.writeUInt16LE(0, 36);
+    central.writeUInt32LE(0, 38);
+    central.writeUInt32LE(offset, 42);
+    nameBuf.copy(central, 46);
+
+    localParts.push(local, compressed);
+    centralParts.push(central);
+    offset += local.length + compressed.length;
+  }
+
+  const centralDir = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4);
+  eocd.writeUInt16LE(0, 6);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDir.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20);
+
+  return Buffer.concat([...localParts, centralDir, eocd]);
+}
+
+function extractEntryFromZip(zipBuf: Buffer, targetName: string): Buffer | null {
+  let eocdOffset = -1;
+  for (let i = zipBuf.length - 22; i >= Math.max(0, zipBuf.length - 65557); i--) {
+    if (zipBuf.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) return null;
+
+  const totalEntries = zipBuf.readUInt16LE(eocdOffset + 10);
+  let ptr = zipBuf.readUInt32LE(eocdOffset + 16);
+
+  for (let i = 0; i < totalEntries; i++) {
+    if (zipBuf.readUInt32LE(ptr) !== 0x02014b50) break;
+    const method = zipBuf.readUInt16LE(ptr + 10);
+    const compSize = zipBuf.readUInt32LE(ptr + 20);
+    const nameLen = zipBuf.readUInt16LE(ptr + 28);
+    const extraLen = zipBuf.readUInt16LE(ptr + 30);
+    const commentLen = zipBuf.readUInt16LE(ptr + 32);
+    const localOffset = zipBuf.readUInt32LE(ptr + 42);
+    const name = zipBuf.toString('utf8', ptr + 46, ptr + 46 + nameLen);
+
+    if (name === targetName) {
+      const lNameLen = zipBuf.readUInt16LE(localOffset + 26);
+      const lExtraLen = zipBuf.readUInt16LE(localOffset + 28);
+      const dataStart = localOffset + 30 + lNameLen + lExtraLen;
+      const slice = zipBuf.subarray(dataStart, dataStart + compSize);
+      return method === 8 ? zlib.inflateRawSync(slice) : Buffer.from(slice);
+    }
+    ptr += 46 + nameLen + extraLen + commentLen;
+  }
+  return null;
+}
+
+const EXCLUDED_DIRS = new Set(['node_modules', '.git', '.next', 'dist', 'build', '.gradle', 'backups', '.expo']);
+
+function collectCodeEntries(root: string, relDir: string, out: Array<{ name: string; data: Buffer }>): void {
+  const fullDir = relDir ? path.join(root, relDir) : root;
+  if (!fs.existsSync(fullDir)) return;
+  for (const item of fs.readdirSync(fullDir, { withFileTypes: true })) {
+    if (EXCLUDED_DIRS.has(item.name)) continue;
+    const relPath = relDir ? `${relDir}/${item.name}` : item.name;
+    const fullPath = path.join(fullDir, item.name);
+    if (item.isDirectory()) {
+      collectCodeEntries(root, relPath, out);
+    } else if (item.isFile()) {
+      if (item.name.endsWith('.db') || item.name.endsWith('.db-wal') || item.name.endsWith('.db-shm')) continue;
+      out.push({ name: relPath, data: fs.readFileSync(fullPath) });
+    }
+  }
+}
+
 export function performBackup(
   db: DatabaseSync,
   type: BackupType,
@@ -104,14 +241,14 @@ export function performBackup(
   const stamp = now.toISOString().replace(/[:.]/g, '-');
   const id = `bak_${crypto.randomUUID().slice(0, 8)}`;
 
-  if (type === 'DB') {
-    const fileName = `bistropos_db_${stamp}.db`;
-    const filePath = path.join(backupDir, fileName);
-    db.exec(`VACUUM INTO '${escapeSqlLiteral(filePath)}'`);
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bistropos-bak-'));
+  const snapshotPath = path.join(tempDir, 'bistropos_db_snapshot.db');
+  try {
+    db.exec(`VACUUM INTO '${escapeSqlLiteral(snapshotPath)}'`);
 
     let integrityOk = false;
     try {
-      const checkDb = new DatabaseSync(filePath, { readOnly: true });
+      const checkDb = new DatabaseSync(snapshotPath, { readOnly: true });
       const res = checkDb.prepare('PRAGMA integrity_check;').get() as { integrity_check: string };
       integrityOk = res?.integrity_check === 'ok';
       checkDb.close();
@@ -119,111 +256,72 @@ export function performBackup(
       integrityOk = false;
     }
 
-    const stat = fs.statSync(filePath);
     const counts = {
       orders: (db.prepare('SELECT COUNT(*) as c FROM orders').get() as { c: number }).c,
-      menu: (db.prepare('SELECT COUNT(*) as c FROM menu_items').get() as { c: number }).c,
+      menuItems: (db.prepare('SELECT COUNT(*) as c FROM menu_items').get() as { c: number }).c,
       tables: (db.prepare('SELECT COUNT(*) as c FROM dining_tables').get() as { c: number }).c,
+      kitchens: (db.prepare('SELECT COUNT(*) as c FROM kitchen_stations').get() as { c: number }).c,
+      staff: (db.prepare('SELECT COUNT(*) as c FROM staff_users').get() as { c: number }).c,
     };
-    const summary = `DB Snapshot (${counts.menu} dishes, ${counts.tables} tables, ${counts.orders} orders)`;
+
+    const root = getWorkspaceRoot();
+    const manifest = {
+      createdAt: now.toISOString(),
+      type,
+      trigger,
+      dbIntegrity: integrityOk,
+      counts,
+    };
+
+    const entries: Array<{ name: string; data: Buffer }> = [
+      { name: 'bistropos_db_snapshot.db', data: fs.readFileSync(snapshotPath) },
+      { name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest, null, 2), 'utf8') },
+    ];
+
+    if (type === 'FULL') {
+      for (const top of ['apps', 'packages', '.github']) {
+        collectCodeEntries(root, top, entries);
+      }
+      const rootPkg = path.join(root, 'package.json');
+      if (fs.existsSync(rootPkg)) {
+        entries.push({ name: 'package.json', data: fs.readFileSync(rootPkg) });
+      }
+    }
+
+    const zipBuffer = createZipBuffer(entries);
+    const fileName = type === 'FULL' ? `bistropos_full_${stamp}.zip` : `bistropos_db_${stamp}.zip`;
+    const filePath = path.join(backupDir, fileName);
+    fs.writeFileSync(filePath, zipBuffer);
+
+    const summary =
+      type === 'FULL'
+        ? `Full Code + DB + Settings ZIP (${counts.menuItems} dishes, ${counts.tables} tables, ${counts.kitchens} kitchens)`
+        : `DB Snapshot ZIP (${counts.menuItems} dishes, ${counts.tables} tables, ${counts.orders} orders)`;
     const createdAt = now.toISOString();
 
     db.prepare(
       `INSERT INTO system_backups (id, type, trigger_type, file_name, file_path, size_bytes, status, integrity_ok, summary, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(id, 'DB', trigger, fileName, filePath, stat.size, 'READY', integrityOk ? 1 : 0, summary, createdAt);
+    ).run(id, type, trigger, fileName, filePath, zipBuffer.length, 'READY', integrityOk ? 1 : 0, summary, createdAt);
 
     if (trigger !== 'PRE_RESTORE') {
-      db.prepare('UPDATE backup_settings SET last_db_backup_at = ? WHERE id = ?').run(createdAt, 'default');
+      const col = type === 'FULL' ? 'last_full_backup_at' : 'last_db_backup_at';
+      db.prepare(`UPDATE backup_settings SET ${col} = ? WHERE id = ?`).run(createdAt, 'default');
     }
     const settings = getBackupSettings(db);
     pruneOldBackups(db, settings.retentionCount);
 
     return {
       id,
-      type: 'DB',
+      type,
       trigger,
       fileName,
-      sizeBytes: stat.size,
+      sizeBytes: zipBuffer.length,
       status: 'READY',
       integrityOk,
       summary,
       createdAt,
     };
-  }
-
-  // FULL Backup: Entire codebase + hot DB snapshot + manifest
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bistropos-full-'));
-  const snapshotPath = path.join(tempDir, 'bistropos_db_snapshot.db');
-  const manifestPath = path.join(tempDir, 'manifest.json');
-  db.exec(`VACUUM INTO '${escapeSqlLiteral(snapshotPath)}'`);
-
-  let integrityOk = false;
-  try {
-    const checkDb = new DatabaseSync(snapshotPath, { readOnly: true });
-    const res = checkDb.prepare('PRAGMA integrity_check;').get() as { integrity_check: string };
-    integrityOk = res?.integrity_check === 'ok';
-    checkDb.close();
-  } catch {
-    integrityOk = false;
-  }
-
-  const root = getWorkspaceRoot();
-  const manifest = {
-    createdAt: now.toISOString(),
-    type: 'FULL',
-    trigger,
-    workspaceRoot: root,
-    dbIntegrity: integrityOk,
-    counts: {
-      orders: (db.prepare('SELECT COUNT(*) as c FROM orders').get() as { c: number }).c,
-      menuItems: (db.prepare('SELECT COUNT(*) as c FROM menu_items').get() as { c: number }).c,
-      tables: (db.prepare('SELECT COUNT(*) as c FROM dining_tables').get() as { c: number }).c,
-      kitchens: (db.prepare('SELECT COUNT(*) as c FROM kitchen_stations').get() as { c: number }).c,
-      staff: (db.prepare('SELECT COUNT(*) as c FROM staff_users').get() as { c: number }).c,
-    },
-  };
-  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
-
-  let fileName = `bistropos_full_${stamp}.tar.gz`;
-  let filePath = path.join(backupDir, fileName);
-  let summary = `Full Code + DB + Settings (${manifest.counts.menuItems} dishes, ${manifest.counts.tables} tables, ${manifest.counts.kitchens} kitchens)`;
-
-  try {
-    const includePaths = ['apps', 'packages', 'package.json', '.github'].filter((p) =>
-      fs.existsSync(path.join(root, p))
-    );
-    execFileSync(
-      'tar',
-      [
-        '--exclude=node_modules',
-        '--exclude=.git',
-        '--exclude=.next',
-        '--exclude=dist',
-        '--exclude=android/build',
-        '--exclude=android/.gradle',
-        '--exclude=backups',
-        '--exclude=*.db',
-        '--exclude=*.db-wal',
-        '--exclude=*.db-shm',
-        '-czf',
-        filePath,
-        '-C',
-        root,
-        ...includePaths,
-        '-C',
-        tempDir,
-        'bistropos_db_snapshot.db',
-        'manifest.json',
-      ],
-      { stdio: 'pipe' }
-    );
-  } catch {
-    // Fallback to DB snapshot file if tar is unavailable
-    fileName = `bistropos_full_db_${stamp}.db`;
-    filePath = path.join(backupDir, fileName);
-    fs.copyFileSync(snapshotPath, filePath);
-    summary += ' [DB-only fallback]';
   } finally {
     try {
       fs.rmSync(tempDir, { recursive: true, force: true });
@@ -231,29 +329,6 @@ export function performBackup(
       // ignore
     }
   }
-
-  const stat = fs.statSync(filePath);
-  const createdAt = now.toISOString();
-  db.prepare(
-    `INSERT INTO system_backups (id, type, trigger_type, file_name, file_path, size_bytes, status, integrity_ok, summary, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(id, 'FULL', trigger, fileName, filePath, stat.size, 'READY', integrityOk ? 1 : 0, summary, createdAt);
-
-  db.prepare('UPDATE backup_settings SET last_full_backup_at = ? WHERE id = ?').run(createdAt, 'default');
-  const settings = getBackupSettings(db);
-  pruneOldBackups(db, settings.retentionCount);
-
-  return {
-    id,
-    type: 'FULL',
-    trigger,
-    fileName,
-    sizeBytes: stat.size,
-    status: 'READY',
-    integrityOk,
-    summary,
-    createdAt,
-  };
 }
 
 const CORE_RESTORE_TABLES = [
@@ -295,7 +370,16 @@ function safeRestoreFromBackup(
   let candidateDbPath = row.file_path;
 
   try {
-    if (row.file_name.endsWith('.tar.gz')) {
+    if (row.file_name.endsWith('.zip')) {
+      tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bistropos-restore-'));
+      const zipBuf = fs.readFileSync(row.file_path);
+      const dbBuf = extractEntryFromZip(zipBuf, 'bistropos_db_snapshot.db');
+      if (!dbBuf) {
+        throw new Error('Backup ZIP does not contain bistropos_db_snapshot.db');
+      }
+      candidateDbPath = path.join(tempDir, 'bistropos_db_snapshot.db');
+      fs.writeFileSync(candidateDbPath, dbBuf);
+    } else if (row.file_name.endsWith('.tar.gz')) {
       tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bistropos-restore-'));
       execFileSync('tar', ['-xzf', row.file_path, '-C', tempDir, 'bistropos_db_snapshot.db'], {
         stdio: 'pipe',
