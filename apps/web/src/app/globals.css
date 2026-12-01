@@ -110,6 +110,37 @@ a {
   display: none;
 }
 
+@keyframes blink3 {
+  0%, 100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 rgba(240, 136, 4, 0);
+  }
+  50% {
+    opacity: 0.45;
+    box-shadow: 0 0 0 6px rgba(240, 136, 4, 0.45);
+  }
+}
+
+.blink-3 {
+  animation: blink3 0.52s ease-in-out 3;
+}
+
+@keyframes screenFlash1 {
+  0% {
+    background-color: rgba(254, 189, 105, 0);
+  }
+  35% {
+    background-color: rgba(254, 189, 105, 0.35);
+  }
+  100% {
+    background-color: rgba(254, 189, 105, 0);
+  }
+}
+
+.screen-flash-1 {
+  animation: screenFlash1 0.8s ease-in-out 1;
+}
+
 @media print {
   @page {
     margin: 8mm;

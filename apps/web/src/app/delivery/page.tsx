@@ -10,6 +10,7 @@ export default function DeliveryCounterPage() {
   const [orders, setOrders] = useState<RestaurantOrder[]>([]);
   const [serviceMode, setServiceMode] = useState<'WAITER_COLLECT' | 'SERVER_ASSISTANCE'>('WAITER_COLLECT');
   const [deliveryAlert, setDeliveryAlert] = useState<string | null>(null);
+  const [blinkingOrderIds, setBlinkingOrderIds] = useState<Record<string, boolean>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const seenReadyIdsRef = useRef<Set<string>>(new Set());
   const initializedRef = useRef(false);
@@ -49,6 +50,27 @@ export default function DeliveryCounterPage() {
     if (newlyReady.length > 0) {
       if (toneEnabledRef.current) playPortalTone('delivery');
       setDeliveryAlert(`🔔 READY TO SERVE / PICKUP: ${newlyReady.join(', ')}`);
+      const blinkIds = readyList
+        .filter((o) => newlyReady.includes(o.tableNumber ? `Table ${o.tableNumber}` : o.tokenNumber || o.billNumber))
+        .map((o) => o.id);
+      if (blinkIds.length > 0) {
+        setBlinkingOrderIds((prev) => {
+          const next = { ...prev };
+          blinkIds.forEach((id) => {
+            next[id] = true;
+          });
+          return next;
+        });
+        setTimeout(() => {
+          setBlinkingOrderIds((prev) => {
+            const next = { ...prev };
+            blinkIds.forEach((id) => {
+              delete next[id];
+            });
+            return next;
+          });
+        }, 1700);
+      }
     }
 
     setOrders(list);
@@ -157,7 +179,7 @@ export default function DeliveryCounterPage() {
             {readyForPickup.map((o) => (
               <div
                 key={o.id}
-                className="card"
+                className={blinkingOrderIds[o.id] ? 'card blink-3' : 'card'}
                 style={{
                   border: '2px solid #007600',
                   background: '#e6f4ea',

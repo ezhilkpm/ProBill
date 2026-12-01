@@ -126,7 +126,6 @@ export default function BillScreen() {
       `Bill No : ${order.billNumber}`,
       `Table   : ${tableLabel}`,
       `Date    : ${new Date().toLocaleString()}`,
-      `Payment : ${method} (PAID)`,
       ...(reference ? [`Ref No  : ${reference}`] : []),
       ...(order.customerName ? [`Guest   : ${order.customerName}`] : []),
       '------------------------------',
@@ -138,13 +137,7 @@ export default function BillScreen() {
       `Subtotal: ${formatCurrency(order.subtotalCents)}`,
       `GST     : ${formatCurrency(order.taxCents)}`,
       ...(order.discountCents > 0 ? [`Discount: -${formatCurrency(order.discountCents)}`] : []),
-      `PAID    : ${formatCurrency(order.totalCents)}`,
-      ...(method === 'CASH' && cashPaise > 0
-        ? [
-            `Cash In : ${formatCurrency(cashPaise)}`,
-            `Change  : ${formatCurrency(changePaise)}`,
-          ]
-        : []),
+      `TOTAL   : ${formatCurrency(order.totalCents)}`,
       '==============================',
       '   PAID - THANK YOU!          ',
     ];

@@ -27,8 +27,10 @@ export default function KdsPage() {
   const [station, setStation] = useState<string>('All Kitchens');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [kitchenAlert, setKitchenAlert] = useState<string | null>(null);
+  const [blinkingOrderIds, setBlinkingOrderIds] = useState<Record<string, boolean>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const seenKotIdsRef = useRef<Set<string>>(new Set());
+  const prevItemStatusRef = useRef<Map<string, string>>(new Map());
   const initializedRef = useRef(false);
   const toneEnabledRef = useRef(true);
 
@@ -50,10 +52,16 @@ export default function KdsPage() {
 
     const nextIds = new Set<string>();
     const newlyArrivedLabels: string[] = [];
+    const changedOrderIds = new Set<string>();
     for (const o of kitchenList) {
       for (const item of o.items) {
         if (item.kotSent) {
           nextIds.add(item.id);
+          const prevSt = prevItemStatusRef.current.get(item.id);
+          if (initializedRef.current && prevSt !== item.kotStatus) {
+            changedOrderIds.add(o.id);
+          }
+          prevItemStatusRef.current.set(item.id, item.kotStatus);
           if (initializedRef.current && !seenKotIdsRef.current.has(item.id) && item.kotStatus === 'NEW') {
             newlyArrivedLabels.push(
               `${o.tableNumber || o.tokenNumber || o.billNumber}: ${item.quantity}× ${item.itemName}`
@@ -64,6 +72,26 @@ export default function KdsPage() {
     }
     seenKotIdsRef.current = nextIds;
     initializedRef.current = true;
+
+    if (changedOrderIds.size > 0) {
+      const ids = Array.from(changedOrderIds);
+      setBlinkingOrderIds((prev) => {
+        const next = { ...prev };
+        ids.forEach((id) => {
+          next[id] = true;
+        });
+        return next;
+      });
+      setTimeout(() => {
+        setBlinkingOrderIds((prev) => {
+          const next = { ...prev };
+          ids.forEach((id) => {
+            delete next[id];
+          });
+          return next;
+        });
+      }, 1700);
+    }
 
     if (newlyArrivedLabels.length > 0) {
       if (toneEnabledRef.current) playPortalTone('kitchen');
@@ -172,7 +200,7 @@ export default function KdsPage() {
             return (
               <div
                 key={order.id}
-                className="card"
+                className={blinkingOrderIds[order.id] ? 'card blink-3' : 'card'}
                 style={{
                   display: 'flex',
                   flexDirection: 'column',

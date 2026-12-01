@@ -156,30 +156,6 @@ export function PrintableReceipt({
         </div>
       </div>
 
-      {order.payments.length > 0 && (
-        <div style={{ borderTop: '1px dashed #000', marginTop: 8, paddingTop: 6, fontSize: 11 }}>
-          <div style={{ fontWeight: 700 }}>{t(lang, 'Paid Via', 'செலுத்திய முறை')}:</div>
-          {order.payments.map((p) => (
-            <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span>{p.method}</span>
-              <span>{formatCurrency(p.amountCents)}</span>
-            </div>
-          ))}
-          {cashTenderedCents !== undefined && cashTenderedCents > 0 && (
-            <>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 3 }}>
-                <span>{t(lang, 'Cash Tendered', 'வழங்கிய பணம்')}</span>
-                <span>{formatCurrency(cashTenderedCents)}</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
-                <span>{t(lang, 'Change Returned', 'மீதி தொகை')}</span>
-                <span>{formatCurrency(changeReturnedCents || 0)}</span>
-              </div>
-            </>
-          )}
-        </div>
-      )}
-
       <div style={{ textAlign: 'center', marginTop: 12, fontSize: 11 }}>
         {lang === 'ta' && billSettings?.footerText === 'Thank you for dining with us! Visit again!'
           ? 'நன்றி! மீண்டும் வருக!'

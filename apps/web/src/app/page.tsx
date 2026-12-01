@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   formatCurrency,
   getTableQueueDisplay,
@@ -26,6 +26,11 @@ export default function PosTerminalPage() {
   const [kitchenNote, setKitchenNote] = useState('');
   const [transferTarget, setTransferTarget] = useState('');
   const [loadingTables, setLoadingTables] = useState(true);
+  const [kotBusy, setKotBusy] = useState(false);
+  const [billerBusy, setBillerBusy] = useState(false);
+  const [blinkingTableIds, setBlinkingTableIds] = useState<Record<string, boolean>>({});
+  const prevTableStagesRef = useRef<Map<string, string>>(new Map());
+  const tablesInitRef = useRef(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -40,6 +45,35 @@ export default function PosTerminalPage() {
         }
       }
       setTableOrders(map);
+      const changedIds: string[] = [];
+      for (const t of tRes.tables) {
+        const ord = map[t.id] || null;
+        const nextStage = getTableQueueDisplay(t.status, ord).stage;
+        const prevStage = prevTableStagesRef.current.get(t.id);
+        if (tablesInitRef.current && prevStage && prevStage !== nextStage) {
+          changedIds.push(t.id);
+        }
+        prevTableStagesRef.current.set(t.id, nextStage);
+      }
+      tablesInitRef.current = true;
+      if (changedIds.length > 0) {
+        setBlinkingTableIds((prev) => {
+          const next = { ...prev };
+          changedIds.forEach((id) => {
+            next[id] = true;
+          });
+          return next;
+        });
+        setTimeout(() => {
+          setBlinkingTableIds((prev) => {
+            const next = { ...prev };
+            changedIds.forEach((id) => {
+              delete next[id];
+            });
+            return next;
+          });
+        }, 1700);
+      }
       setTakeawayOrders(
         oRes.orders.filter(
           (o) => o.orderType === 'TAKEAWAY' && o.status !== 'PAID' && o.status !== 'CANCELLED'
@@ -155,27 +189,37 @@ export default function PosTerminalPage() {
   };
 
   const fireKot = async () => {
-    if (!activeOrder) return;
+    if (!activeOrder || kotBusy) return;
     setErrorMsg(null);
     if (activeOrder.orderType === 'TAKEAWAY' && !activeOrder.paidAt) {
       setErrorMsg('Takeaway orders must be sent to Biller and PAID first. Kitchen receives them automatically after payment!');
       return;
     }
-    const { order, firedCount } = await api.fireKot(activeOrder.id);
-    setActiveOrder(order);
-    setStatusMsg(
-      firedCount > 0 ? `Sent ${firedCount} item(s) to Kitchen!` : 'All items are already sent to Kitchen.'
-    );
-    await loadTables();
+    setKotBusy(true);
+    try {
+      const { order, firedCount } = await api.fireKot(activeOrder.id);
+      setActiveOrder(order);
+      setStatusMsg(
+        firedCount > 0 ? `Sent ${firedCount} item(s) to Kitchen!` : 'All items are already sent to Kitchen.'
+      );
+      await loadTables();
+    } finally {
+      setKotBusy(false);
+    }
   };
 
   const sendToBiller = async () => {
-    if (!activeOrder) return;
+    if (!activeOrder || billerBusy) return;
     setErrorMsg(null);
-    const { order } = await api.sendToBiller(activeOrder.id);
-    setActiveOrder(order);
-    setStatusMsg(`Order ${order.billNumber} sent to Biller! Open the Biller tab to collect payment & print.`);
-    await loadTables();
+    setBillerBusy(true);
+    try {
+      const { order } = await api.sendToBiller(activeOrder.id);
+      setActiveOrder(order);
+      setStatusMsg(`Order ${order.billNumber} sent to Biller! Open the Biller tab to collect payment & print.`);
+      await loadTables();
+    } finally {
+      setBillerBusy(false);
+    }
   };
 
   // STEP 1: Tables Only View
@@ -233,6 +277,7 @@ export default function PosTerminalPage() {
             return (
               <div
                 key={t.id}
+                className={blinkingTableIds[t.id] ? 'blink-3' : undefined}
                 onClick={() => openTable(t)}
                 role="button"
                 tabIndex={0}
@@ -580,23 +625,47 @@ export default function PosTerminalPage() {
               </div>
             </div>
 
-            {activeOrder.status !== 'PAID' && (
+            {activeOrder.status !== 'PAID' && (() => {
+              const allKotSent =
+                activeOrder.items.length > 0 && activeOrder.items.every((i) => i.kotSent);
+              const isBilled = activeOrder.status === 'BILLED';
+              return (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <button
                   onClick={fireKot}
-                  disabled={activeOrder.items.length === 0}
+                  disabled={activeOrder.items.length === 0 || kotBusy || allKotSent}
                   className="btn btn-primary"
-                  style={{ width: '100%' }}
+                  style={{
+                    width: '100%',
+                    background: allKotSent ? '#dcfce7' : kotBusy ? '#fef08a' : undefined,
+                    borderColor: allKotSent ? '#16a34a' : undefined,
+                    color: allKotSent ? '#15803d' : undefined,
+                    cursor: allKotSent || kotBusy ? 'default' : 'pointer',
+                  }}
                 >
-                  Send to Kitchen (Fire KOT)
+                  {kotBusy
+                    ? '⏳ Pushing to Kitchen...'
+                    : allKotSent
+                      ? '✓ Pushed to Kitchen'
+                      : 'Send to Kitchen (Fire KOT)'}
                 </button>
                 <button
                   onClick={sendToBiller}
-                  disabled={activeOrder.items.length === 0 || activeOrder.status === 'BILLED'}
+                  disabled={activeOrder.items.length === 0 || isBilled || billerBusy}
                   className="btn btn-buy"
-                  style={{ width: '100%' }}
+                  style={{
+                    width: '100%',
+                    background: isBilled ? '#ede9fe' : billerBusy ? '#fef08a' : undefined,
+                    borderColor: isBilled ? '#7c3aed' : undefined,
+                    color: isBilled ? '#5b21b6' : undefined,
+                    cursor: isBilled || billerBusy ? 'default' : 'pointer',
+                  }}
                 >
-                  {activeOrder.status === 'BILLED' ? 'Sent to Biller Desk' : 'Send to Biller'}
+                  {billerBusy
+                    ? '⏳ Sending to Biller...'
+                    : isBilled
+                      ? '✓ Sent to Biller Desk'
+                      : 'Send to Biller'}
                 </button>
                 {activeOrder.status === 'BILLED' && (
                   <Link href="/biller" className="btn btn-secondary" style={{ width: '100%' }}>
@@ -637,7 +706,8 @@ export default function PosTerminalPage() {
                   Void / Cancel Order
                 </button>
               </div>
-            )}
+              );
+            })()}
           </aside>
         </div>
       </div>

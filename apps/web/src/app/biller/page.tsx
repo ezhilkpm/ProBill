@@ -37,6 +37,17 @@ export default function BillerPage() {
   const [lastChangeReturned, setLastChangeReturned] = useState<number | undefined>(undefined);
   const [upiRef, setUpiRef] = useState('');
   const [cardRef, setCardRef] = useState('');
+  const [cashNotes, setCashNotes] = useState<Record<number, number>>({
+    500: 0,
+    200: 0,
+    100: 0,
+    50: 0,
+    20: 0,
+    10: 0,
+  });
+  const [cashOthers, setCashOthers] = useState('');
+  const [newBillBanner, setNewBillBanner] = useState<string | null>(null);
+  const [screenFlash, setScreenFlash] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const seenBilledIdsRef = useRef<Set<string>>(new Set());
@@ -58,7 +69,11 @@ export default function BillerPage() {
         nextBilled.add(o.id);
         if (billerInitRef.current && !seenBilledIdsRef.current.has(o.id)) {
           shouldBeep = true;
-          setStatusMsg(`🔔 New bill received at Biller Desk: ${o.billNumber} (${o.tableNumber || o.tokenNumber || o.orderType})`);
+          const msg = `🔔 New bill received at Biller Desk: ${o.billNumber} (${o.tableNumber || o.tokenNumber || o.orderType})`;
+          setStatusMsg(msg);
+          setNewBillBanner(msg);
+          setScreenFlash(true);
+          setTimeout(() => setScreenFlash(false), 900);
         }
       }
       if (o.upiAlertAt && o.status !== 'PAID' && o.status !== 'CANCELLED') {
@@ -105,6 +120,8 @@ export default function BillerPage() {
     setCashAmt('');
     setCardAmt('');
     setOnlineAmt('');
+    setCashNotes({ 500: 0, 200: 0, 100: 0, 50: 0, 20: 0, 10: 0 });
+    setCashOthers('');
     setMonitorState(order.status === 'PAID' ? 'RECEIVED' : 'IDLE');
     setCustName(order.customerName || '');
     setCustPhone(order.customerPhone || '');
@@ -265,7 +282,36 @@ export default function BillerPage() {
         changeReturnedCents={lastChangeReturned}
       />
 
-      <div className="no-print" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div
+        className={screenFlash ? 'no-print screen-flash-1' : 'no-print'}
+        style={{ display: 'flex', flexDirection: 'column', gap: 14, borderRadius: 10 }}
+      >
+        {newBillBanner && (
+          <div
+            style={{
+              background: '#fef08a',
+              border: '2px solid #eab308',
+              color: '#854d0e',
+              borderRadius: 10,
+              padding: '10px 14px',
+              fontWeight: 800,
+              fontSize: 14,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 10,
+            }}
+          >
+            <span>{newBillBanner}</span>
+            <button
+              onClick={() => setNewBillBanner(null)}
+              className="btn btn-secondary"
+              style={{ fontSize: 12, padding: '4px 10px' }}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         {upiAlertOrders.length > 0 && (
           <div
             style={{
@@ -662,24 +708,128 @@ export default function BillerPage() {
                     </div>
                   )}
 
-                  {activeMode === 'CASH' && enabledPayments.some((p) => p.method === 'CASH') && (
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                      <span style={{ fontSize: 12, color: 'var(--amz-muted)' }}>Quick Cash:</span>
-                      {[100, 200, 500, 1000, 2000].map((note) => (
-                        <button
-                          key={note}
-                          onClick={() => {
-                            setCashAmt(String(note));
-                            setMonitorState('MONITORING');
-                          }}
-                          className="btn btn-secondary"
-                          style={{ padding: '4px 10px', fontSize: 12 }}
-                        >
-                          💵 ₹{note}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  {activeMode === 'CASH' && enabledPayments.some((p) => p.method === 'CASH') && (() => {
+                    const DENOMS = [500, 200, 100, 50, 20, 10];
+                    const applyDenom = (nextNotes: Record<number, number>, nextOthers: string) => {
+                      const notesSum = DENOMS.reduce((s, d) => s + d * (nextNotes[d] || 0), 0);
+                      const otherVal = Math.max(0, Number(nextOthers || 0) || 0);
+                      const totalRupees = notesSum + otherVal;
+                      setCashAmt(totalRupees > 0 ? String(totalRupees) : '');
+                      setMonitorState('MONITORING');
+                    };
+                    const parts = [
+                      ...DENOMS.filter((d) => (cashNotes[d] || 0) > 0).map((d) => `${d} × ${cashNotes[d]}`),
+                      ...(Number(cashOthers || 0) > 0 ? [`Others ₹${Number(cashOthers)}`] : []),
+                    ];
+                    const denomTotal =
+                      DENOMS.reduce((s, d) => s + d * (cashNotes[d] || 0), 0) +
+                      Math.max(0, Number(cashOthers || 0) || 0);
+
+                    return (
+                      <div
+                        style={{
+                          background: '#f7fafa',
+                          border: '1px solid var(--amz-border)',
+                          borderRadius: 8,
+                          padding: 10,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontSize: 12, fontWeight: 800, color: '#0f1111' }}>
+                            💵 Quick Cash Count (Denomination Calculator)
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '2px 8px', fontSize: 11 }}
+                            onClick={() => {
+                              const empty = { 500: 0, 200: 0, 100: 0, 50: 0, 20: 0, 10: 0 };
+                              setCashNotes(empty);
+                              setCashOthers('');
+                              setCashAmt('');
+                            }}
+                          >
+                            Reset
+                          </button>
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 6 }}>
+                          {DENOMS.map((note) => {
+                            const qty = cashNotes[note] || 0;
+                            return (
+                              <div
+                                key={note}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  background: qty > 0 ? '#fef8f2' : '#fff',
+                                  border: qty > 0 ? '1px solid #f08804' : '1px solid var(--amz-border)',
+                                  borderRadius: 6,
+                                  padding: '4px 6px',
+                                  fontSize: 12,
+                                }}
+                              >
+                                <span style={{ fontWeight: 800 }}>₹{note}</span>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary"
+                                    style={{ padding: '1px 6px', fontSize: 11 }}
+                                    onClick={() => {
+                                      const next = { ...cashNotes, [note]: Math.max(0, qty - 1) };
+                                      setCashNotes(next);
+                                      applyDenom(next, cashOthers);
+                                    }}
+                                  >
+                                    −
+                                  </button>
+                                  <strong style={{ minWidth: 16, textAlign: 'center' }}>{qty}</strong>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary"
+                                    style={{ padding: '1px 6px', fontSize: 11 }}
+                                    onClick={() => {
+                                      const next = { ...cashNotes, [note]: qty + 1 };
+                                      setCashNotes(next);
+                                      applyDenom(next, cashOthers);
+                                    }}
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                          <span style={{ fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap' }}>Others (₹):</span>
+                          <input
+                            className="input"
+                            type="number"
+                            min="0"
+                            placeholder="e.g. 30"
+                            style={{ maxWidth: 120, padding: '4px 8px' }}
+                            value={cashOthers}
+                            onChange={(e) => {
+                              setCashOthers(e.target.value);
+                              applyDenom(cashNotes, e.target.value);
+                            }}
+                          />
+                        </div>
+
+                        {parts.length > 0 && (
+                          <div style={{ fontSize: 12, fontWeight: 700, color: '#007185', background: '#e0f2fe', padding: '6px 8px', borderRadius: 6 }}>
+                            {parts.join(' + ')} = Total ₹{denomTotal.toFixed(2)}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   <div
                     style={{
@@ -720,6 +870,24 @@ export default function BillerPage() {
                       >
                         <span>💵 Return Balance to Customer:</span>
                         <span>{formatCurrency(changeReturnPaise)}</span>
+                      </div>
+                    )}
+                    {enteredTotalPaise < duePaise && (
+                      <div
+                        style={{
+                          marginTop: 4,
+                          padding: '6px 8px',
+                          background: '#fce8e6',
+                          color: '#b12704',
+                          borderRadius: 6,
+                          fontWeight: 800,
+                          fontSize: 14,
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                        }}
+                      >
+                        <span>⏳ Pending to Collect from Customer:</span>
+                        <span>{formatCurrency(duePaise - enteredTotalPaise)}</span>
                       </div>
                     )}
                   </div>
