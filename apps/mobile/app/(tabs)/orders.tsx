@@ -83,9 +83,14 @@ export default function KitchenAndDeliveryScreen() {
 
   const deliveryOrders = orders.filter((o) => {
     if (o.status === 'CANCELLED' || o.deliveredAt) return false;
+    const hasReady = o.items.some((i) => i.kotStatus === 'READY');
     if (serviceMode === 'SERVER_ASSISTANCE') {
-      const hasReady = o.items.some((i) => i.kotStatus === 'READY');
       return o.orderType === 'TAKEAWAY' || (o.orderType === 'DINE_IN' && hasReady);
+    }
+    // WAITER_COLLECT mode: Waiters see only their own assigned orders with READY dishes; plus Takeaway
+    if (o.orderType === 'DINE_IN') {
+      if (user?.role === 'WAITER' && o.staffId !== user.id) return false;
+      return hasReady;
     }
     return o.orderType === 'TAKEAWAY';
   });
@@ -124,7 +129,7 @@ export default function KitchenAndDeliveryScreen() {
             <Text style={styles.btnText}>
               {serviceMode === 'SERVER_ASSISTANCE'
                 ? `🛎️ Server Queue (${deliveryOrders.length})`
-                : `🛍️ Delivery (${deliveryOrders.length})`}
+                : `🍽️ Serve Queue (${deliveryOrders.length})`}
             </Text>
           </Pressable>
         </View>
@@ -198,12 +203,11 @@ export default function KitchenAndDeliveryScreen() {
                           </Pressable>
                         )}
                         {dish.kotStatus === 'READY' && (
-                          <Pressable
-                            style={styles.btnServed}
-                            onPress={() => advanceDish(order.id, dish.id, 'SERVED')}
-                          >
-                            <Text style={styles.btnText}>Served</Text>
-                          </Pressable>
+                          <View style={{ backgroundColor: '#e6f4ea', paddingHorizontal: 8, paddingVertical: 5, borderRadius: 8 }}>
+                            <Text style={{ fontWeight: '800', fontSize: 11, color: '#007600' }}>
+                              {serviceMode === 'SERVER_ASSISTANCE' ? '🛎️ Server Queue' : '🔔 Waiter Pickup'}
+                            </Text>
+                          </View>
                         )}
                       </View>
                     );
@@ -228,6 +232,8 @@ export default function KitchenAndDeliveryScreen() {
               (o.orderType === 'DINE_IN' && serviceMode === 'SERVER_ASSISTANCE' && hasReady) ||
               (Boolean(o.paidAt) && allReady);
             const tokenLabel = o.orderType === 'DINE_IN' ? `Table ${o.tableNumber || ''}` : o.tokenNumber || o.billNumber;
+            const readyItems = o.items.filter((i) => i.kotStatus === 'READY');
+            const isWaiterDineIn = o.orderType === 'DINE_IN' && serviceMode === 'WAITER_COLLECT';
             return (
               <View style={[styles.card, readyToCollect && { borderColor: '#007600', borderWidth: 2 }]}>
                 <View style={styles.row}>
@@ -239,9 +245,24 @@ export default function KitchenAndDeliveryScreen() {
                   </Text>
                 </View>
                 <Text style={styles.meta}>
-                  {formatCurrency(o.totalCents)} · {o.items.map((i) => `${i.quantity}× ${i.itemName}`).join(', ')}
+                  {formatCurrency(o.totalCents)} · {o.items.map((i) => `${i.quantity}× ${i.itemName} [${i.kotStatus}]`).join(', ')}
                 </Text>
-                {readyToCollect && (
+                {isWaiterDineIn && readyItems.length > 0 && (
+                  <View style={{ gap: 6 }}>
+                    {readyItems.map((ri) => (
+                      <Pressable
+                        key={ri.id}
+                        style={[styles.btnServed, { paddingVertical: 10, alignItems: 'center' }]}
+                        onPress={() => advanceDish(o.id, ri.id, 'SERVED')}
+                      >
+                        <Text style={styles.btnText}>
+                          ✅ Collected &amp; Served: {ri.quantity}× {ri.itemName}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+                {!isWaiterDineIn && readyToCollect && (
                   <View style={{ flexDirection: 'row', gap: 8 }}>
                     <Pressable
                       style={[styles.btnSmall, { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 10 }]}

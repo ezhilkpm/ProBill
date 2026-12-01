@@ -25,6 +25,7 @@ export default function KdsPage() {
   const [orders, setOrders] = useState<RestaurantOrder[]>([]);
   const [stations, setStations] = useState<string[]>(DEFAULT_STATIONS);
   const [station, setStation] = useState<string>('All Kitchens');
+  const [serviceMode, setServiceMode] = useState<'WAITER_COLLECT' | 'SERVER_ASSISTANCE'>('WAITER_COLLECT');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [kitchenAlert, setKitchenAlert] = useState<string | null>(null);
   const [blinkingOrderIds, setBlinkingOrderIds] = useState<Record<string, boolean>>({});
@@ -38,6 +39,7 @@ export default function KdsPage() {
     const [res, cfg] = await Promise.all([api.getOrders(), api.getConfig().catch(() => null)]);
     if (cfg) {
       toneEnabledRef.current = cfg.billSettings.enableStaffAlertTone ?? true;
+      setServiceMode(cfg.billSettings.serviceMode || 'WAITER_COLLECT');
       if (cfg.kitchens && cfg.kitchens.length > 0) {
         setStations(['All Kitchens', ...cfg.kitchens.filter((k) => k.isActive).map((k) => k.name)]);
       }
@@ -288,19 +290,22 @@ export default function KdsPage() {
                           </button>
                         )}
                         {item.kotStatus === 'READY' && (
-                          <button
-                            onClick={() => advanceDish(order.id, item.id, 'SERVED')}
-                            className="btn btn-secondary"
+                          <div
                             style={{
                               padding: '6px 10px',
                               fontSize: 12,
+                              fontWeight: 700,
+                              borderRadius: 6,
+                              textAlign: 'center',
                               background: '#e6f4ea',
-                              borderColor: '#007600',
+                              border: '1px solid #007600',
                               color: '#007600',
                             }}
                           >
-                            ✅ Served
-                          </button>
+                            {serviceMode === 'SERVER_ASSISTANCE'
+                              ? '🛎️ Ready — In Server Assistance Queue'
+                              : '🔔 Ready — Waiting for Waiter Collect & Serve'}
+                          </div>
                         )}
                       </div>
                     );
