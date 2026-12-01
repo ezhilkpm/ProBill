@@ -1,24 +1,31 @@
 import { useFocusEffect, useRouter } from 'expo-router';
-import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
-import type { DiningTable, RestaurantOrder } from '@amazon-model/shared';
-import { formatCurrency } from '@amazon-model/shared';
+import React, { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { formatCurrency, getTableQueueDisplay, type DiningTable, type RestaurantOrder } from '@amazon-model/shared';
 import { useMobileStore } from '../../src/store';
 
 export default function TablesScreen() {
   const { api, apiBase, setActiveOrder } = useMobileStore();
   const router = useRouter();
   const [tables, setTables] = useState<DiningTable[]>([]);
+  const [tableOrders, setTableOrders] = useState<Record<string, RestaurantOrder>>({});
   const [takeaways, setTakeaways] = useState<RestaurantOrder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadTables = useCallback(() => {
-    setLoading(true);
+  const loadTables = useCallback((silent = false) => {
+    if (!silent) setLoading(true);
     setError(null);
     Promise.all([api.getTables(), api.getOrders()])
       .then(([tRes, oRes]) => {
         setTables(tRes.tables);
+        const map: Record<string, RestaurantOrder> = {};
+        for (const o of oRes.orders) {
+          if (o.tableId && o.status !== 'PAID' && o.status !== 'CANCELLED' && !map[o.tableId]) {
+            map[o.tableId] = o;
+          }
+        }
+        setTableOrders(map);
         setTakeaways(
           oRes.orders.filter(
             (o) => o.orderType === 'TAKEAWAY' && o.status !== 'PAID' && o.status !== 'CANCELLED'
@@ -30,13 +37,15 @@ export default function TablesScreen() {
         setError(`${msg}\nAPI: ${apiBase}`);
       })
       .finally(() => {
-        setLoading(false);
+        if (!silent) setLoading(false);
       });
   }, [api, apiBase]);
 
   useFocusEffect(
     useCallback(() => {
-      loadTables();
+      loadTables(false);
+      const timer = setInterval(() => loadTables(true), 4000);
+      return () => clearInterval(timer);
     }, [loadTables])
   );
 
@@ -65,6 +74,27 @@ export default function TablesScreen() {
         </Pressable>
       </View>
 
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ maxHeight: 38, backgroundColor: '#fff', borderBottomWidth: 1, borderColor: '#d5d9d9' }}
+        contentContainerStyle={{ alignItems: 'center', paddingHorizontal: 10, gap: 6 }}
+      >
+        {[
+          ['AVAILABLE', '#dcfce7', '#15803d'],
+          ['OCCUPIED', '#fef08a', '#a16207'],
+          ['IN QUEUE', '#dbeafe', '#1d4ed8'],
+          ['PREPARING', '#ffedd5', '#c2410c'],
+          ['READY', '#d1fae5', '#047857'],
+          ['SERVED', '#ccfbf1', '#0f766e'],
+          ['AT BILLER', '#ede9fe', '#5b21b6'],
+        ].map(([lbl, bg, fg]) => (
+          <View key={lbl} style={{ backgroundColor: bg, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10 }}>
+            <Text style={{ fontSize: 10, fontWeight: '800', color: fg }}>● {lbl}</Text>
+          </View>
+        ))}
+      </ScrollView>
+
       {loading && tables.length === 0 ? (
         <View style={styles.centerBox}>
           <ActivityIndicator size="large" color="#007185" />
@@ -73,7 +103,7 @@ export default function TablesScreen() {
       ) : error ? (
         <View style={styles.centerBox}>
           <Text style={styles.errorText}>{error}</Text>
-          <Pressable style={styles.retryBtn} onPress={loadTables}>
+          <Pressable style={styles.retryBtn} onPress={() => loadTables(false)}>
             <Text style={styles.retryText}>Retry</Text>
           </Pressable>
         </View>
@@ -83,7 +113,7 @@ export default function TablesScreen() {
           numColumns={2}
           keyExtractor={(t) => t.id}
           refreshing={loading}
-          onRefresh={loadTables}
+          onRefresh={() => loadTables(false)}
           contentContainerStyle={styles.grid}
           columnWrapperStyle={styles.row}
         ListFooterComponent={
@@ -92,10 +122,12 @@ export default function TablesScreen() {
               <Text style={{ fontSize: 16, fontWeight: '800', color: '#0f1111' }}>
                 🥡 Takeaway Tokens ({takeaways.length})
               </Text>
-              {takeaways.map((o) => (
+              {takeaways.map((o) => {
+                const stage = getTableQueueDisplay(o.status === 'BILLED' ? 'BILLED' : 'OCCUPIED', o);
+                return (
                 <Pressable
                   key={o.id}
-                  style={[styles.card, styles.cardOccupied]}
+                  style={[styles.card, { backgroundColor: stage.bg, borderColor: stage.border, borderWidth: 2 }]}
                   onPress={() => {
                     setActiveOrder(o);
                     router.push(o.status === 'BILLED' ? '/(tabs)/cart' : '/table/takeaway');
@@ -105,21 +137,23 @@ export default function TablesScreen() {
                   <Text style={styles.zone}>
                     {o.billNumber} · {o.items.length} item(s) · {formatCurrency(o.totalCents)}
                   </Text>
-                  <Text style={[styles.status, { color: '#b12704' }]}>{o.status}</Text>
+                  <View style={{ alignSelf: 'flex-start', backgroundColor: stage.badgeBg, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10, marginTop: 4 }}>
+                    <Text style={{ fontSize: 11, fontWeight: '800', color: stage.text }}>{stage.label}</Text>
+                  </View>
                 </Pressable>
-              ))}
+                );
+              })}
             </View>
           ) : undefined
         }
         renderItem={({ item }) => {
-          const occupied = item.status === 'OCCUPIED';
-          const billed = item.status === 'BILLED';
+          const ord = tableOrders[item.id] || null;
+          const stage = getTableQueueDisplay(item.status, ord);
           return (
             <Pressable
               style={[
                 styles.card,
-                occupied && styles.cardOccupied,
-                billed && styles.cardBilled,
+                { backgroundColor: stage.bg, borderColor: stage.border, borderWidth: 2 },
               ]}
               onPress={() => handleOpenTable(item)}
             >
@@ -127,15 +161,17 @@ export default function TablesScreen() {
               <Text style={styles.zone}>
                 {item.zone} · {item.capacity} seats
               </Text>
-              <Text
-                style={[
-                  styles.status,
-                  { color: billed ? '#1a73e8' : occupied ? '#b12704' : '#007600' },
-                ]}
-              >
-                {billed ? 'AT BILLER' : item.status}
-              </Text>
-              {(occupied || billed) && (
+              {ord && (
+                <Text style={{ fontSize: 11, fontWeight: '700', color: '#0f1111' }}>
+                  {ord.items.length} item(s) · {formatCurrency(ord.totalCents)}
+                </Text>
+              )}
+              <View style={{ alignSelf: 'flex-start', backgroundColor: stage.badgeBg, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10, marginTop: 6 }}>
+                <Text style={{ fontSize: 11, fontWeight: '800', color: stage.text }}>
+                  {stage.label}
+                </Text>
+              </View>
+              {item.status !== 'AVAILABLE' && (
                 <Pressable
                   style={{
                     marginTop: 8,
@@ -149,7 +185,7 @@ export default function TablesScreen() {
                     e.stopPropagation();
                     try {
                       await api.releaseTable(item.id);
-                      loadTables();
+                      loadTables(true);
                     } catch (err) {
                       Alert.alert('Table Error', err instanceof Error ? err.message : 'Unable to release table');
                     }

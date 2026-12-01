@@ -4,6 +4,7 @@ import Link from 'next/link';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   formatCurrency,
+  getTableQueueDisplay,
   type DiningTable,
   type MenuCategory,
   type MenuItem,
@@ -15,6 +16,7 @@ import { usePosStore } from '@/lib/store';
 export default function PosTerminalPage() {
   const { api, apiBase } = usePosStore();
   const [tables, setTables] = useState<DiningTable[]>([]);
+  const [tableOrders, setTableOrders] = useState<Record<string, RestaurantOrder>>({});
   const [takeawayOrders, setTakeawayOrders] = useState<RestaurantOrder[]>([]);
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
@@ -31,6 +33,13 @@ export default function PosTerminalPage() {
     try {
       const [tRes, oRes] = await Promise.all([api.getTables(), api.getOrders()]);
       setTables(tRes.tables);
+      const map: Record<string, RestaurantOrder> = {};
+      for (const o of oRes.orders) {
+        if (o.tableId && o.status !== 'PAID' && o.status !== 'CANCELLED' && !map[o.tableId]) {
+          map[o.tableId] = o;
+        }
+      }
+      setTableOrders(map);
       setTakeawayOrders(
         oRes.orders.filter(
           (o) => o.orderType === 'TAKEAWAY' && o.status !== 'PAID' && o.status !== 'CANCELLED'
@@ -64,6 +73,14 @@ export default function PosTerminalPage() {
   useEffect(() => {
     void loadTables();
   }, [loadTables]);
+
+  useEffect(() => {
+    if (activeOrder) return;
+    const timer = setInterval(() => {
+      void loadTables(0);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [activeOrder, loadTables]);
 
   useEffect(() => {
     if (activeOrder) {
@@ -192,18 +209,26 @@ export default function PosTerminalPage() {
           </div>
         )}
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(175px, 1fr))', gap: 14 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: 11, fontWeight: 700 }}>
+          {[
+            ['AVAILABLE', '#dcfce7', '#15803d'],
+            ['OCCUPIED', '#fef08a', '#a16207'],
+            ['IN QUEUE', '#dbeafe', '#1d4ed8'],
+            ['PREPARING', '#ffedd5', '#c2410c'],
+            ['READY', '#d1fae5', '#047857'],
+            ['SERVED', '#ccfbf1', '#0f766e'],
+            ['AT BILLER', '#ede9fe', '#5b21b6'],
+          ].map(([lbl, bg, fg]) => (
+            <span key={lbl} style={{ background: bg, color: fg, padding: '3px 9px', borderRadius: 12 }}>
+              ● {lbl}
+            </span>
+          ))}
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(185px, 1fr))', gap: 14 }}>
           {tables.map((t) => {
-            const bg =
-              t.status === 'BILLED' ? '#e8f0fe' : t.status === 'OCCUPIED' ? '#fff4e5' : '#f7fafa';
-            const border =
-              t.status === 'BILLED'
-                ? '2px solid #1a73e8'
-                : t.status === 'OCCUPIED'
-                  ? '2px solid #f08804'
-                  : '1px solid var(--amz-border)';
-            const statusColor =
-              t.status === 'BILLED' ? '#1a73e8' : t.status === 'OCCUPIED' ? '#b12704' : '#007600';
+            const ord = tableOrders[t.id] || null;
+            const stage = getTableQueueDisplay(t.status, ord);
 
             return (
               <div
@@ -218,10 +243,10 @@ export default function PosTerminalPage() {
                   }
                 }}
                 style={{
-                  background: bg,
-                  border,
+                  background: stage.bg,
+                  border: `2px solid ${stage.border}`,
                   borderRadius: 10,
-                  padding: 18,
+                  padding: 16,
                   cursor: 'pointer',
                   textAlign: 'left',
                   display: 'flex',
@@ -233,9 +258,23 @@ export default function PosTerminalPage() {
                 <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
                   {t.zone} · {t.capacity} Seats
                 </div>
-                <div style={{ marginTop: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                  <span style={{ fontSize: 12, fontWeight: 800, color: statusColor }}>
-                    {t.status === 'BILLED' ? 'AT BILLER' : t.status}
+                {ord && (
+                  <div style={{ fontSize: 12, fontWeight: 700, color: '#0f1111' }}>
+                    {ord.items.length} item(s) · {formatCurrency(ord.totalCents)}
+                  </div>
+                )}
+                <div style={{ marginTop: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 800,
+                      color: stage.text,
+                      background: stage.badgeBg,
+                      padding: '3px 8px',
+                      borderRadius: 10,
+                    }}
+                  >
+                    {stage.label}
                   </span>
                   {t.status !== 'AVAILABLE' && (
                     <button
@@ -271,13 +310,15 @@ export default function PosTerminalPage() {
             </div>
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(185px, 1fr))', gap: 12 }}>
-              {takeawayOrders.map((o) => (
+              {takeawayOrders.map((o) => {
+                const stage = getTableQueueDisplay(o.status === 'BILLED' ? 'BILLED' : 'OCCUPIED', o);
+                return (
                 <button
                   key={o.id}
                   onClick={() => openExistingTakeaway(o)}
                   style={{
-                    background: o.status === 'BILLED' ? '#e8f0fe' : '#fff8e1',
-                    border: o.status === 'BILLED' ? '2px solid #1a73e8' : '2px solid #f08804',
+                    background: stage.bg,
+                    border: `2px solid ${stage.border}`,
                     borderRadius: 10,
                     padding: 16,
                     cursor: 'pointer',
@@ -292,11 +333,12 @@ export default function PosTerminalPage() {
                     {o.billNumber} · {o.items.length} item(s)
                   </div>
                   <div style={{ fontWeight: 800, fontSize: 15, marginTop: 4 }}>{formatCurrency(o.totalCents)}</div>
-                  <div style={{ fontSize: 11, fontWeight: 800, color: o.status === 'BILLED' ? '#1a73e8' : '#b12704' }}>
-                    {o.status === 'BILLED' ? 'AT BILLER' : o.status}
+                  <div style={{ fontSize: 11, fontWeight: 800, color: stage.text, background: stage.badgeBg, padding: '3px 8px', borderRadius: 10, alignSelf: 'flex-start' }}>
+                    {stage.label}
                   </div>
                 </button>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

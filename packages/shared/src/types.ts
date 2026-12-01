@@ -309,3 +309,96 @@ export function formatCurrency(paise: number, currency = 'INR'): string {
     maximumFractionDigits: 2,
   }).format(paise / 100);
 }
+
+export type TableQueueStage =
+  | 'AVAILABLE'
+  | 'OCCUPIED'
+  | 'QUEUED'
+  | 'PREPARING'
+  | 'READY'
+  | 'SERVED'
+  | 'BILLED';
+
+export interface TableQueueDisplay {
+  stage: TableQueueStage;
+  label: string;
+  bg: string;
+  border: string;
+  badgeBg: string;
+  text: string;
+}
+
+export function getTableQueueDisplay(
+  tableStatus: TableStatus,
+  order?: RestaurantOrder | null
+): TableQueueDisplay {
+  if (tableStatus === 'AVAILABLE' && !order) {
+    return {
+      stage: 'AVAILABLE',
+      label: 'AVAILABLE',
+      bg: '#f0fdf4',
+      border: '#86efac',
+      badgeBg: '#dcfce7',
+      text: '#15803d',
+    };
+  }
+  if (tableStatus === 'BILLED' || order?.status === 'BILLED') {
+    return {
+      stage: 'BILLED',
+      label: '🧾 AT BILLER',
+      bg: '#f5f3ff',
+      border: '#7c3aed',
+      badgeBg: '#ede9fe',
+      text: '#5b21b6',
+    };
+  }
+  const kotItems = (order?.items || []).filter((i) => i.kotSent);
+  if (kotItems.length === 0) {
+    return {
+      stage: 'OCCUPIED',
+      label: '🪑 OCCUPIED · Ordering',
+      bg: '#fefce8',
+      border: '#eab308',
+      badgeBg: '#fef08a',
+      text: '#a16207',
+    };
+  }
+  if (kotItems.some((i) => i.kotStatus === 'PREPARING')) {
+    return {
+      stage: 'PREPARING',
+      label: '🔥 PREPARING',
+      bg: '#fff7ed',
+      border: '#ea580c',
+      badgeBg: '#ffedd5',
+      text: '#c2410c',
+    };
+  }
+  if (kotItems.some((i) => i.kotStatus === 'NEW')) {
+    return {
+      stage: 'QUEUED',
+      label: '⏳ IN KITCHEN QUEUE',
+      bg: '#eff6ff',
+      border: '#2563eb',
+      badgeBg: '#dbeafe',
+      text: '#1d4ed8',
+    };
+  }
+  if (kotItems.some((i) => i.kotStatus === 'READY')) {
+    return {
+      stage: 'READY',
+      label: '✅ READY TO SERVE',
+      bg: '#ecfdf5',
+      border: '#10b981',
+      badgeBg: '#d1fae5',
+      text: '#047857',
+    };
+  }
+  return {
+    stage: 'SERVED',
+    label: '🍽️ SERVED',
+    bg: '#f0fdfa',
+    border: '#0d9488',
+    badgeBg: '#ccfbf1',
+    text: '#0f766e',
+  };
+}
