@@ -2,7 +2,9 @@ import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import {
   Alert,
+  Image,
   Linking,
+  Modal,
   Pressable,
   ScrollView,
   Share,
@@ -17,6 +19,7 @@ import {
   type AdminConfig,
   type DailyReport,
   type DiningTable,
+  type DishIngredient,
   type MenuCategory,
   type MenuItem,
   type StaffActivityLog,
@@ -72,6 +75,8 @@ export default function MobileAdminScreen() {
   const [newItemNameTa, setNewItemNameTa] = useState('');
   const [newItemPrice, setNewItemPrice] = useState('');
   const [editingItem, setEditingItem] = useState<MenuItem | null>(null);
+  const [detailItem, setDetailItem] = useState<MenuItem | null>(null);
+  const [recipesMap, setRecipesMap] = useState<Record<string, DishIngredient[]>>({});
 
   // Tables state
   const [newTableNum, setNewTableNum] = useState('');
@@ -98,12 +103,13 @@ export default function MobileAdminScreen() {
       api.getConfig(),
       api.getTables(true),
       api.getMenu({ includeUnavailable: true }),
+      api.getMenuRecipes(),
       api.getStaff(),
       api.getPayroll(),
       api.getStaffAnalytics(),
       api.getDailyReport({ range: 'today' }),
     ])
-      .then(([cfg, tRes, mRes, sRes, pRes, aRes, rRes]) => {
+      .then(([cfg, tRes, mRes, recRes, sRes, pRes, aRes, rRes]) => {
         setConfig(cfg);
         setRestName(cfg.billSettings.restaurantName || '');
         setInvoiceTitle(cfg.billSettings.invoiceTitle || '');
@@ -117,6 +123,7 @@ export default function MobileAdminScreen() {
         setTables(tRes.tables);
         setMenuItems(mRes.items);
         setCategories(mRes.categories);
+        setRecipesMap(recRes.recipes);
         setStaffList(sRes.staff);
         setPayroll(pRes.payroll);
         setLogs(aRes.logs.slice(0, 25));
@@ -340,17 +347,20 @@ export default function MobileAdminScreen() {
             />
             {filteredMenu.map((item) => (
               <View key={item.id} style={styles.menuCard}>
-                <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}>
+                <Pressable
+                  onPress={() => setDetailItem(item)}
+                  style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8 }}
+                >
                   <View style={{ flex: 1 }}>
-                    <Text style={{ fontWeight: '800', fontSize: 14 }}>
+                    <Text style={{ fontWeight: '800', fontSize: 14, color: '#007185' }}>
                       {item.isVeg ? '🟢' : '🔴'} {item.name}
                       {item.nameTa ? ` · ${item.nameTa}` : ''}
                     </Text>
                     <Text style={styles.meta}>
-                      {formatCurrency(item.priceCents)} · {item.kitchenStation}
+                      {formatCurrency(item.priceCents)} · {item.kitchenStation} · {(recipesMap[item.id] || []).length} ingredients
                     </Text>
                   </View>
-                </View>
+                </Pressable>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
                   <Pressable
                     style={[styles.miniBtn, { backgroundColor: '#ffd814' }]}
@@ -938,6 +948,83 @@ export default function MobileAdminScreen() {
           </View>
         </View>
       )}
+
+      <Modal
+        visible={Boolean(detailItem)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setDetailItem(null)}
+      >
+        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', padding: 16 }}>
+          <View style={[styles.card, { maxHeight: '85%' }]}>
+            {detailItem && (() => {
+              const ings = recipesMap[detailItem.id] || [];
+              return (
+                <ScrollView contentContainerStyle={{ gap: 8 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={[styles.heading, { flex: 1 }]}>
+                      {detailItem.name} {detailItem.nameTa ? `· ${detailItem.nameTa}` : ''}
+                    </Text>
+                    <Pressable style={styles.miniBtn} onPress={() => setDetailItem(null)}>
+                      <Text style={{ fontWeight: '800' }}>✕</Text>
+                    </Pressable>
+                  </View>
+                  {detailItem.imageUrl ? (
+                    <Image
+                      source={{ uri: detailItem.imageUrl }}
+                      style={{ width: '100%', height: 140, borderRadius: 8, backgroundColor: '#f7f7f7' }}
+                      resizeMode="cover"
+                    />
+                  ) : null}
+                  <Text style={styles.meta}>
+                    {detailItem.isVeg ? '🟢 VEG' : '🔴 NON-VEG'} · {detailItem.categoryName} · {detailItem.kitchenStation}
+                  </Text>
+                  <Text style={{ fontWeight: '800', fontSize: 15 }}>
+                    {formatCurrency(detailItem.priceCents)} · GST {(detailItem.taxRateBps / 100).toFixed(0)}% ·{' '}
+                    {detailItem.isAvailable ? 'ENABLED' : 'DISABLED'}
+                  </Text>
+                  {detailItem.description ? <Text style={styles.meta}>{detailItem.description}</Text> : null}
+                  <View style={{ borderTopWidth: 1, borderColor: '#eee', paddingTop: 8, gap: 6 }}>
+                    <Text style={{ fontWeight: '800', fontSize: 14 }}>
+                      🥗 Full Ingredients / Portion ({ings.length})
+                    </Text>
+                    {ings.length === 0 ? (
+                      <Text style={styles.meta}>No ingredients prepared yet.</Text>
+                    ) : (
+                      ings.map((ing) => (
+                        <View key={ing.id} style={styles.listRow}>
+                          <Text style={{ fontWeight: '700', fontSize: 13 }}>{ing.ingredientName}</Text>
+                          <Text style={styles.meta}>
+                            {ing.qtyPerPortion} {ing.unit} (Stock: {ing.currentStockQty} {ing.unit})
+                          </Text>
+                        </View>
+                      ))
+                    )}
+                    <Pressable
+                      disabled={busy}
+                      style={styles.primaryBtn}
+                      onPress={async () => {
+                        setBusy(true);
+                        try {
+                          const r = await api.generateAiIngredients(detailItem.id);
+                          loadAdmin();
+                          Alert.alert('Gemini AI', `Prepared ${r.ingredients.length} ingredients!`);
+                        } catch (err) {
+                          Alert.alert('Error', err instanceof Error ? err.message : 'AI generation failed');
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      <Text style={styles.primaryBtnText}>✨ Generate Full Ingredients (Gemini AI)</Text>
+                    </Pressable>
+                  </View>
+                </ScrollView>
+              );
+            })()}
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 }

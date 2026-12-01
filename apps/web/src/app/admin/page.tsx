@@ -76,6 +76,7 @@ export default function AdminPage() {
   const [newItemImg, setNewItemImg] = useState('');
   const [newItemVeg, setNewItemVeg] = useState(true);
   const [editingMenuItem, setEditingMenuItem] = useState<MenuItem | null>(null);
+  const [detailMenuItem, setDetailMenuItem] = useState<MenuItem | null>(null);
   const [aiModalItem, setAiModalItem] = useState<MenuItem | null>(null);
   const [recipesMap, setRecipesMap] = useState<Record<string, DishIngredient[]>>({});
   const [stockIngredients, setStockIngredients] = useState<StockIngredient[]>([]);
@@ -827,18 +828,32 @@ export default function AdminPage() {
               const dishIngs = recipesMap[item.id] || [];
               return (
                 <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 12, borderBottom: '1px solid #eee', paddingBottom: 10, flexWrap: 'wrap' }}>
-                  <img src={item.imageUrl} alt={item.name} style={{ width: 52, height: 52, borderRadius: 6, objectFit: 'cover' }} />
-                  <div style={{ flex: 1, minWidth: 200 }}>
-                    <div style={{ fontWeight: 700 }}>
-                      {item.name} {item.nameTa ? `· ${item.nameTa}` : ''}
-                    </div>
-                    <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
-                      {item.categoryName} · {item.kitchenStation || 'Main Kitchen'} · {formatCurrency(item.priceCents)} · GST {(item.taxRateBps / 100).toFixed(0)}%
-                    </div>
-                    <div style={{ fontSize: 11, color: dishIngs.length > 0 ? '#007600' : '#b76e00' }}>
-                      🧂 {dishIngs.length > 0
-                        ? dishIngs.map((d) => `${d.ingredientName} (${d.qtyPerPortion}${d.unit})`).join(', ')
-                        : 'No ingredients linked yet'}
+                  <div
+                    onClick={() => setDetailMenuItem(item)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setDetailMenuItem(item);
+                      }
+                    }}
+                    style={{ display: 'flex', alignItems: 'center', gap: 12, flex: 1, minWidth: 220, cursor: 'pointer' }}
+                    title="Click to view full dish details & ingredients"
+                  >
+                    <img src={item.imageUrl} alt={item.name} style={{ width: 52, height: 52, borderRadius: 6, objectFit: 'cover' }} />
+                    <div style={{ flex: 1, minWidth: 180 }}>
+                      <div style={{ fontWeight: 700, color: '#007185' }}>
+                        {item.name} {item.nameTa ? `· ${item.nameTa}` : ''}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                        {item.categoryName} · {item.kitchenStation || 'Main Kitchen'} · {formatCurrency(item.priceCents)} · GST {(item.taxRateBps / 100).toFixed(0)}%
+                      </div>
+                      <div style={{ fontSize: 11, color: dishIngs.length > 0 ? '#007600' : '#b76e00' }}>
+                        🧂 {dishIngs.length > 0
+                          ? dishIngs.map((d) => `${d.ingredientName} (${d.qtyPerPortion}${d.unit})`).join(', ')
+                          : 'No ingredients linked yet'}
+                      </div>
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -867,6 +882,140 @@ export default function AdminPage() {
               );
             })}
           </div>
+
+          {detailMenuItem && (() => {
+            const detailIngs = recipesMap[detailMenuItem.id] || [];
+            return (
+              <div
+                style={{
+                  position: 'fixed',
+                  inset: 0,
+                  background: 'rgba(0,0,0,0.55)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: 16,
+                  zIndex: 60,
+                }}
+                onClick={() => setDetailMenuItem(null)}
+              >
+                <div
+                  className="card"
+                  style={{ width: '100%', maxWidth: 620, maxHeight: '90vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                    <h2 style={{ margin: 0, fontSize: 19 }}>
+                      🍽️ {detailMenuItem.name} {detailMenuItem.nameTa ? `· ${detailMenuItem.nameTa}` : ''}
+                    </h2>
+                    <button onClick={() => setDetailMenuItem(null)} className="btn btn-secondary" style={{ fontSize: 12 }}>
+                      ✕ Close
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                    {detailMenuItem.imageUrl ? (
+                      <img
+                        src={detailMenuItem.imageUrl}
+                        alt={detailMenuItem.name}
+                        style={{ width: 120, height: 120, borderRadius: 10, objectFit: 'cover', border: '1px solid var(--amz-border)' }}
+                      />
+                    ) : null}
+                    <div style={{ flex: 1, minWidth: 200, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+                      <div>
+                        <strong>Type:</strong>{' '}
+                        <span style={{ color: detailMenuItem.isVeg ? '#007600' : '#b12704', fontWeight: 700 }}>
+                          {detailMenuItem.isVeg ? '● VEG' : '▲ NON-VEG'}
+                        </span>{' '}
+                        · <strong>Status:</strong> {detailMenuItem.isAvailable ? '✅ Enabled' : '🚫 Disabled'}
+                      </div>
+                      <div><strong>Category:</strong> {detailMenuItem.categoryName}</div>
+                      <div><strong>Kitchen Station:</strong> {detailMenuItem.kitchenStation || 'Main Kitchen'}</div>
+                      <div><strong>Price:</strong> {formatCurrency(detailMenuItem.priceCents)} · <strong>GST:</strong> {(detailMenuItem.taxRateBps / 100).toFixed(0)}%</div>
+                      {detailMenuItem.description ? (
+                        <div><strong>Description:</strong> {detailMenuItem.description}</div>
+                      ) : null}
+                      {detailMenuItem.modifiers && detailMenuItem.modifiers.length > 0 ? (
+                        <div><strong>Modifiers:</strong> {detailMenuItem.modifiers.join(', ')}</div>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div style={{ borderTop: '1px solid var(--amz-border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                      <strong style={{ fontSize: 14 }}>🥗 Ingredients / Portion ({detailIngs.length})</strong>
+                      <button
+                        type="button"
+                        disabled={aiBusyId === detailMenuItem.id}
+                        className="btn btn-primary"
+                        style={{ fontSize: 12 }}
+                        onClick={async () => {
+                          setAiBusyId(detailMenuItem.id);
+                          try {
+                            const r = await api.generateAiIngredients(detailMenuItem.id);
+                            await loadAll();
+                            notify(`✨ Prepared ${r.ingredients.length} ingredients (${r.source})`);
+                          } finally {
+                            setAiBusyId(null);
+                          }
+                        }}
+                      >
+                        {aiBusyId === detailMenuItem.id ? '🤖 Preparing...' : '✨ Generate Full Ingredients with Gemini AI'}
+                      </button>
+                    </div>
+                    {detailIngs.length === 0 ? (
+                      <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
+                        No ingredients linked yet. Click <strong>Generate Full Ingredients with Gemini AI</strong> above.
+                      </div>
+                    ) : (
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
+                        {detailIngs.map((ing) => (
+                          <div
+                            key={ing.id}
+                            style={{
+                              padding: '8px 10px',
+                              borderRadius: 8,
+                              border: '1px solid var(--amz-border)',
+                              background: '#f7fafa',
+                              fontSize: 12,
+                            }}
+                          >
+                            <div style={{ fontWeight: 700 }}>{ing.ingredientName}</div>
+                            <div style={{ color: 'var(--amz-muted)' }}>
+                              Per Portion: <strong>{ing.qtyPerPortion} {ing.unit}</strong> · In Stock: {ing.currentStockQty} {ing.unit}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', borderTop: '1px solid var(--amz-border)', paddingTop: 10 }}>
+                    <button
+                      className="btn btn-secondary"
+                      onClick={() => {
+                        const target = detailMenuItem;
+                        setDetailMenuItem(null);
+                        setAiModalItem(target);
+                      }}
+                    >
+                      🤖 Gemini AI Options
+                    </button>
+                    <button
+                      className="btn btn-primary"
+                      onClick={() => {
+                        const target = detailMenuItem;
+                        setDetailMenuItem(null);
+                        setEditingMenuItem(target);
+                      }}
+                    >
+                      ✏️ Edit Dish &amp; Ingredients
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {aiModalItem && (
             <div

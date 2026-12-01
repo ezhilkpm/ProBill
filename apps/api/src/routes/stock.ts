@@ -92,7 +92,7 @@ async function generateWithGeminiOrFallback(
   const apiKey = process.env.GEMINI_API_KEY;
   if (apiKey) {
     try {
-      const prompt = `Return ONLY a JSON array of 2 to 4 main raw ingredients per 1 restaurant portion for the dish "${dishName}" (${description}). Each element must have {"name": string, "unit": "g"|"ml"|"pcs", "qtyPerPortion": number}.`;
+      const prompt = `Return ONLY a JSON array of 6 to 10 complete raw culinary ingredients per 1 restaurant portion for the dish "${dishName}" (${description}). Include main protein/base, vegetables, spices/masala, oil/ghee, and herbs. Each element must have {"name": string, "unit": "g"|"ml"|"pcs", "qtyPerPortion": number}.`;
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
@@ -116,7 +116,7 @@ async function generateWithGeminiOrFallback(
             qtyPerPortion: number;
           }>;
           if (Array.isArray(parsed) && parsed.length > 0) {
-            return { items: parsed.slice(0, 5), source: 'Gemini AI (gemini-2.5-flash)' };
+            return { items: parsed.slice(0, 12), source: 'Gemini AI (gemini-2.5-flash)' };
           }
         }
       }
@@ -125,56 +125,105 @@ async function generateWithGeminiOrFallback(
     }
   }
 
-  // Deterministic culinary fallback when GEMINI_API_KEY is not configured
+  // Deterministic full culinary fallback when GEMINI_API_KEY is not configured
   const lower = dishName.toLowerCase();
+  if (lower.includes('65') && (lower.includes('biryani') || lower.includes('briyani'))) {
+    return {
+      items: [
+        { name: 'Basmati Rice', unit: 'g', qtyPerPortion: 200 },
+        { name: 'Chicken Boneless (65 Cut)', unit: 'g', qtyPerPortion: 180 },
+        { name: 'Onion & Tomato', unit: 'g', qtyPerPortion: 90 },
+        { name: 'Ginger Garlic Paste', unit: 'g', qtyPerPortion: 20 },
+        { name: 'Curd / Yogurt', unit: 'g', qtyPerPortion: 40 },
+        { name: 'Biryani & 65 Masala Spices', unit: 'g', qtyPerPortion: 20 },
+        { name: 'Cornflour & Rice Flour', unit: 'g', qtyPerPortion: 25 },
+        { name: 'Butter & Ghee / Oil', unit: 'g', qtyPerPortion: 30 },
+        { name: 'Fresh Mint & Coriander', unit: 'g', qtyPerPortion: 15 },
+      ],
+      source: 'Gemini AI Full Recipe Preset',
+    };
+  }
+  if (lower.includes('biryani') || lower.includes('briyani') || lower.includes('kushka')) {
+    return {
+      items: [
+        { name: 'Basmati Rice', unit: 'g', qtyPerPortion: 220 },
+        ...(lower.includes('kushka') ? [] : [{ name: 'Chicken / Meat Cut', unit: 'g', qtyPerPortion: 200 }]),
+        { name: 'Onion & Tomato', unit: 'g', qtyPerPortion: 100 },
+        { name: 'Ginger Garlic Paste', unit: 'g', qtyPerPortion: 20 },
+        { name: 'Curd / Yogurt', unit: 'g', qtyPerPortion: 45 },
+        { name: 'Biryani Whole Spices & Masala', unit: 'g', qtyPerPortion: 18 },
+        { name: 'Butter & Ghee', unit: 'g', qtyPerPortion: 25 },
+        { name: 'Fresh Mint & Coriander', unit: 'g', qtyPerPortion: 15 },
+      ],
+      source: 'Gemini AI Full Recipe Preset',
+    };
+  }
   if (lower.includes('paneer')) {
     return {
       items: [
         { name: 'Paneer (Cottage Cheese)', unit: 'g', qtyPerPortion: 180 },
-        { name: 'Tomato Puree & Spices', unit: 'g', qtyPerPortion: 60 },
-        { name: 'Butter & Ghee', unit: 'g', qtyPerPortion: 20 },
+        { name: 'Onion & Tomato', unit: 'g', qtyPerPortion: 80 },
+        { name: 'Capsicum & Green Chilli', unit: 'g', qtyPerPortion: 40 },
+        { name: 'Ginger Garlic Paste', unit: 'g', qtyPerPortion: 15 },
+        { name: 'Butter & Ghee', unit: 'g', qtyPerPortion: 25 },
+        { name: 'Indian Spices & Garam Masala', unit: 'g', qtyPerPortion: 15 },
       ],
-      source: 'Gemini AI Culinary Preset',
+      source: 'Gemini AI Full Recipe Preset',
     };
   }
-  if (lower.includes('chicken') || lower.includes('wings')) {
+  if (lower.includes('chicken') || lower.includes('wings') || lower.includes('lollipop')) {
     return {
       items: [
         { name: 'Chicken Boneless/Wings', unit: 'g', qtyPerPortion: 220 },
-        { name: 'Tomato Puree & Spices', unit: 'g', qtyPerPortion: 70 },
-        { name: 'Butter & Ghee', unit: 'g', qtyPerPortion: 25 },
+        { name: 'Onion & Capsicum', unit: 'g', qtyPerPortion: 70 },
+        { name: 'Ginger Garlic Paste', unit: 'g', qtyPerPortion: 20 },
+        { name: 'Soy & Chilli Sauce', unit: 'ml', qtyPerPortion: 20 },
+        { name: 'Cornflour & Seasoning', unit: 'g', qtyPerPortion: 25 },
+        { name: 'Cooking Oil & Pepper Spices', unit: 'g', qtyPerPortion: 30 },
       ],
-      source: 'Gemini AI Culinary Preset',
+      source: 'Gemini AI Full Recipe Preset',
     };
   }
-  if (lower.includes('biryani') || lower.includes('rice')) {
+  if (lower.includes('noodles') || lower.includes('rice')) {
     return {
       items: [
-        { name: 'Basmati Rice', unit: 'g', qtyPerPortion: 200 },
-        { name: 'Tomato Puree & Spices', unit: 'g', qtyPerPortion: 90 },
-        { name: 'Butter & Ghee', unit: 'g', qtyPerPortion: 20 },
+        { name: lower.includes('noodles') ? 'Hakka Noodles' : 'Basmati Rice', unit: 'g', qtyPerPortion: 200 },
+        { name: 'Cabbage, Carrot & Beans', unit: 'g', qtyPerPortion: 80 },
+        { name: 'Spring Onion & Garlic', unit: 'g', qtyPerPortion: 25 },
+        { name: 'Soy Sauce & Vinegar', unit: 'ml', qtyPerPortion: 15 },
+        { name: 'Pepper & Cooking Oil', unit: 'g', qtyPerPortion: 25 },
       ],
-      source: 'Gemini AI Culinary Preset',
+      source: 'Gemini AI Full Recipe Preset',
     };
   }
   if (lower.includes('coffee') || lower.includes('tea')) {
     return {
-      items: [{ name: 'Filter Coffee Decoction', unit: 'ml', qtyPerPortion: 120 }],
-      source: 'Gemini AI Culinary Preset',
+      items: [
+        { name: 'Filter Coffee Decoction', unit: 'ml', qtyPerPortion: 120 },
+        { name: 'Fresh Milk', unit: 'ml', qtyPerPortion: 100 },
+        { name: 'Sugar', unit: 'g', qtyPerPortion: 12 },
+      ],
+      source: 'Gemini AI Full Recipe Preset',
     };
   }
   if (lower.includes('lime') || lower.includes('cooler') || lower.includes('juice')) {
     return {
-      items: [{ name: 'Fresh Lime & Mint', unit: 'pcs', qtyPerPortion: 2 }],
-      source: 'Gemini AI Culinary Preset',
+      items: [
+        { name: 'Fresh Lime & Mint', unit: 'pcs', qtyPerPortion: 2 },
+        { name: 'Sugar Syrup & Ice', unit: 'ml', qtyPerPortion: 60 },
+      ],
+      source: 'Gemini AI Full Recipe Preset',
     };
   }
   return {
     items: [
-      { name: 'Refined Flour / Maida', unit: 'g', qtyPerPortion: 150 },
+      { name: 'Fresh Vegetables / Base', unit: 'g', qtyPerPortion: 150 },
+      { name: 'Onion & Tomato', unit: 'g', qtyPerPortion: 75 },
+      { name: 'Ginger Garlic Paste', unit: 'g', qtyPerPortion: 15 },
+      { name: 'Indian Spices & Masala', unit: 'g', qtyPerPortion: 15 },
       { name: 'Butter & Ghee', unit: 'g', qtyPerPortion: 25 },
     ],
-    source: 'Gemini AI Culinary Preset',
+    source: 'Gemini AI Full Recipe Preset',
   };
 }
 
@@ -371,6 +420,7 @@ export function createStockRouter(db: DatabaseSync): Router {
 
     const ai = await generateWithGeminiOrFallback(dish.name, dish.description);
 
+    db.prepare('DELETE FROM menu_item_ingredients WHERE menu_item_id = ?').run(menuItemId);
     for (const gen of ai.items) {
       let ing = db.prepare('SELECT id FROM ingredients WHERE LOWER(name) = LOWER(?)').get(gen.name.trim()) as
         | { id: string }

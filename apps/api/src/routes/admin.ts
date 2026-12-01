@@ -722,7 +722,7 @@ export function createAdminRouter(db: DatabaseSync): Router {
     if (mode === 'all' || mode === 'ingredients') {
       const generatedIngs =
         aiData?.ingredients && aiData.ingredients.length > 0
-          ? aiData.ingredients.slice(0, 5)
+          ? aiData.ingredients.slice(0, 12)
           : lower.includes('paneer')
             ? [
                 { name: 'Paneer (Cottage Cheese)', unit: 'g', qtyPerPortion: 160 },
