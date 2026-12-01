@@ -15,6 +15,16 @@ export default function BillScreen() {
   const [custName, setCustName] = useState('');
   const [custPhone, setCustPhone] = useState('');
   const [busy, setBusy] = useState(false);
+  const [selectedPayMode, setSelectedPayMode] = useState<PaymentMethod | null>(null);
+  const [cashNotes, setCashNotes] = useState<Record<number, number>>({
+    500: 0,
+    200: 0,
+    100: 0,
+    50: 0,
+    20: 0,
+    10: 0,
+  });
+  const [cashOthers, setCashOthers] = useState('');
   const [confirmMethod, setConfirmMethod] = useState<'UPI' | 'CARD' | null>(null);
   const [paymentRef, setPaymentRef] = useState('');
   const [printPreview, setPrintPreview] = useState<{
@@ -320,8 +330,10 @@ export default function BillScreen() {
   const isKitchenPushed =
     activeOrder.items.length > 0 && activeOrder.items.every((item) => item.kotSent);
   const isBillerPushed = activeOrder.status === 'BILLED';
+  const canBill = user?.role === 'CASHIER' || user?.role === 'MANAGER';
+  const billedQueueCount = workingOrders.filter((o) => !o.paidAt && o.status === 'BILLED').length;
   const exactRupees = Math.ceil(activeOrder.totalCents / 100);
-  const cashDenominations = [100, 200, 500, 1000];
+  const cashDenominations = [500, 200, 100, 50, 20, 10];
 
   return (
     <ScrollView style={styles.container}>
@@ -367,16 +379,13 @@ export default function BillScreen() {
         </Text>
         <Text style={styles.grandTotal}>Total: {formatCurrency(activeOrder.totalCents)}</Text>
 
-        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-          <Text style={{ fontSize: 12, color: '#565959' }}>👥 Split ÷</Text>
-          <TextInput
-            value={splitWays}
-            onChangeText={setSplitWays}
-            keyboardType="numeric"
-            style={[styles.couponInput, { maxWidth: 54, textAlign: 'center' }]}
-          />
-          <Text style={{ fontSize: 13, fontWeight: '700' }}>{formatCurrency(perPersonPaise)} / person</Text>
-        </View>
+        {canBill && (
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={{ fontSize: 12, fontWeight: '800', color: '#007185' }}>
+              🧾 Ready for Biller ({billedQueueCount})
+            </Text>
+          </View>
+        )}
 
         <View style={{ flexDirection: 'row', gap: 8 }}>
           <Pressable
@@ -385,145 +394,235 @@ export default function BillScreen() {
               isKitchenPushed ? styles.pushedGreenBtn : styles.pendingOrangeBtn,
             ]}
             onPress={handleFireKot}
-            disabled={busy}
+            disabled={busy || isKitchenPushed}
           >
             <Text style={styles.actionBtnText}>
-              {isKitchenPushed ? '✓ Sent to Kitchen' : 'Send to Kitchen'}
+              {isKitchenPushed ? '✓ Pushed to Kitchen' : 'Send to Kitchen'}
             </Text>
           </Pressable>
           <Pressable
             style={[
               styles.actionBtn,
-              isBillerPushed ? styles.pushedGreenBtn : styles.pendingOrangeBtn,
+              isBillerPushed
+                ? { backgroundColor: '#ede9fe', borderColor: '#7c3aed' }
+                : styles.pendingOrangeBtn,
             ]}
             onPress={handleSendToBiller}
-            disabled={busy}
+            disabled={busy || isBillerPushed}
           >
-            <Text style={styles.actionBtnText}>
-              {isBillerPushed ? '✓ Sent to Biller' : 'Send to Biller'}
+            <Text style={[styles.actionBtnText, isBillerPushed && { color: '#5b21b6' }]}>
+              {isBillerPushed ? '✓ Sent to Biller Desk' : 'Send to Biller'}
             </Text>
           </Pressable>
         </View>
 
-        <Pressable style={styles.printBillBtn} onPress={handlePrintBill} disabled={busy}>
-          <Text style={styles.printBillBtnText}>
-            🖨️ Print Customer Bill {isBillerPushed ? '(At Biller)' : '& Move to Biller'}
-          </Text>
-        </Pressable>
+        {canBill && (
+          <>
+            <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+              <Text style={{ fontSize: 12, color: '#565959' }}>👥 Split ÷</Text>
+              <TextInput
+                value={splitWays}
+                onChangeText={setSplitWays}
+                keyboardType="numeric"
+                style={[styles.couponInput, { maxWidth: 54, textAlign: 'center' }]}
+              />
+              <Text style={{ fontSize: 13, fontWeight: '700' }}>{formatCurrency(perPersonPaise)} / person</Text>
+            </View>
 
-        <View style={{ flexDirection: 'row', gap: 6 }}>
-          <TextInput
-            value={custName}
-            onChangeText={setCustName}
-            placeholder="Customer Name"
-            style={[styles.couponInput, { flex: 1 }]}
-          />
-          <TextInput
-            value={custPhone}
-            onChangeText={setCustPhone}
-            placeholder="Phone"
-            style={[styles.couponInput, { flex: 1 }]}
-          />
-          <Pressable style={styles.couponBtn} onPress={handleSaveCustomer}>
-            <Text style={styles.btnText}>Save</Text>
-          </Pressable>
-        </View>
-
-        {couponsEnabled && (
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <TextInput
-              value={coupon}
-              onChangeText={setCoupon}
-              placeholder="Coupon (WELCOME10, FLAT100)"
-              style={styles.couponInput}
-            />
-            <Pressable style={styles.couponBtn} onPress={handleApplyCoupon}>
-              <Text style={styles.btnText}>Apply</Text>
-            </Pressable>
-          </View>
-        )}
-
-        <View style={styles.cashBox}>
-          <Text style={styles.cashLabel}>💵 Cash Received from Client (₹)</Text>
-          <View style={styles.denomRow}>
-            {cashDenominations.map((amt) => {
-              const selected = cashTendered === String(amt);
-              return (
-                <Pressable
-                  key={amt}
-                  style={[styles.denomBtn, selected && styles.denomBtnActive]}
-                  onPress={() => setCashTendered(String(amt))}
-                >
-                  <Text style={[styles.denomText, selected && styles.denomTextActive]}>₹{amt}</Text>
-                </Pressable>
-              );
-            })}
-            <Pressable
-              style={[styles.denomBtn, cashTendered === String(exactRupees) && styles.denomBtnActive]}
-              onPress={() => setCashTendered(String(exactRupees))}
-            >
-              <Text
-                style={[
-                  styles.denomText,
-                  cashTendered === String(exactRupees) && styles.denomTextActive,
-                ]}
-              >
-                Exact
+            <Pressable style={styles.printBillBtn} onPress={handlePrintBill} disabled={busy}>
+              <Text style={styles.printBillBtnText}>
+                🖨️ Print Customer Bill {isBillerPushed ? '(At Biller)' : '& Move to Biller'}
               </Text>
             </Pressable>
-          </View>
 
-          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-            <TextInput
-              value={cashTendered}
-              onChangeText={setCashTendered}
-              keyboardType="numeric"
-              placeholder="Enter Cash Given (₹)"
-              style={styles.couponInput}
-            />
-            {cashTendered ? (
-              <Pressable style={styles.clearCashBtn} onPress={() => setCashTendered('')}>
-                <Text style={{ fontSize: 12, fontWeight: '700', color: '#565959' }}>Clear</Text>
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              <TextInput
+                value={custName}
+                onChangeText={setCustName}
+                placeholder="Customer Name"
+                style={[styles.couponInput, { flex: 1 }]}
+              />
+              <TextInput
+                value={custPhone}
+                onChangeText={setCustPhone}
+                placeholder="Phone"
+                style={[styles.couponInput, { flex: 1 }]}
+              />
+              <Pressable style={styles.couponBtn} onPress={handleSaveCustomer}>
+                <Text style={styles.btnText}>Save</Text>
               </Pressable>
-            ) : null}
-          </View>
-
-          {cashPaise >= activeOrder.totalCents && cashPaise > 0 ? (
-            <View style={styles.changeReturnBox}>
-              <Text style={styles.changeReturnText}>
-                Remainder Cash to Give Client: {formatCurrency(changeReturnPaise)}
-              </Text>
             </View>
-          ) : shortPaise > 0 ? (
-            <View style={styles.shortCashBox}>
-              <Text style={styles.shortCashText}>
-                Short by: {formatCurrency(shortPaise)}
-              </Text>
-            </View>
-          ) : null}
-        </View>
 
-        <View style={styles.payRow}>
-          {enabledPayments.map((pm) => (
-            <Pressable
-              key={pm.id}
-              style={styles.payBtn}
-              onPress={() => {
-                if (pm.method === 'UPI' || pm.method === 'CARD') {
-                  setPaymentRef('');
-                  setConfirmMethod(pm.method);
-                } else {
-                  void handleSettle(pm.method);
-                }
-              }}
-              disabled={busy}
-            >
-              <Text style={styles.payBtnText}>
-                {pm.icon} {pm.method}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
+            {couponsEnabled && (
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <TextInput
+                  value={coupon}
+                  onChangeText={setCoupon}
+                  placeholder="Coupon (WELCOME10, FLAT100)"
+                  style={styles.couponInput}
+                />
+                <Pressable style={styles.couponBtn} onPress={handleApplyCoupon}>
+                  <Text style={styles.btnText}>Apply</Text>
+                </Pressable>
+              </View>
+            )}
+
+            <View style={styles.payRow}>
+              {enabledPayments.map((pm) => {
+                const isSelected = selectedPayMode === pm.method;
+                return (
+                  <Pressable
+                    key={pm.id}
+                    style={[
+                      styles.payBtn,
+                      isSelected && { borderWidth: 2, borderColor: '#f08804', backgroundColor: '#fef8f2' },
+                    ]}
+                    onPress={() => {
+                      setSelectedPayMode(pm.method);
+                      if (pm.method === 'CASH') {
+                        return;
+                      }
+                      if (pm.method === 'UPI' || pm.method === 'CARD') {
+                        setPaymentRef('');
+                        setConfirmMethod(pm.method);
+                      } else {
+                        void handleSettle(pm.method);
+                      }
+                    }}
+                    disabled={busy}
+                  >
+                    <Text style={styles.payBtnText}>
+                      {pm.icon} {pm.method}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {selectedPayMode === 'CASH' && (() => {
+              const applyDenom = (nextNotes: Record<number, number>, nextOthers: string) => {
+                const notesSum = cashDenominations.reduce((s, d) => s + d * (nextNotes[d] || 0), 0);
+                const otherVal = Math.max(0, Number(nextOthers || 0) || 0);
+                const total = notesSum + otherVal;
+                setCashTendered(total > 0 ? String(total) : '');
+              };
+              const parts = [
+                ...cashDenominations.filter((d) => (cashNotes[d] || 0) > 0).map((d) => `${d} × ${cashNotes[d]}`),
+                ...(Number(cashOthers || 0) > 0 ? [`Others ₹${Number(cashOthers)}`] : []),
+              ];
+              return (
+                <View style={styles.cashBox}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={styles.cashLabel}>💵 Quick Cash Count (₹)</Text>
+                    <Pressable
+                      onPress={() => {
+                        setCashNotes({ 500: 0, 200: 0, 100: 0, 50: 0, 20: 0, 10: 0 });
+                        setCashOthers('');
+                        setCashTendered('');
+                      }}
+                    >
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: '#565959' }}>Reset</Text>
+                    </Pressable>
+                  </View>
+
+                  <View style={styles.denomRow}>
+                    {cashDenominations.map((note) => {
+                      const qty = cashNotes[note] || 0;
+                      return (
+                        <View
+                          key={note}
+                          style={[
+                            styles.denomBtn,
+                            qty > 0 && styles.denomBtnActive,
+                            { flexDirection: 'row', alignItems: 'center', gap: 6 },
+                          ]}
+                        >
+                          <Pressable
+                            onPress={() => {
+                              const next = { ...cashNotes, [note]: Math.max(0, qty - 1) };
+                              setCashNotes(next);
+                              applyDenom(next, cashOthers);
+                            }}
+                          >
+                            <Text style={[styles.denomText, qty > 0 && styles.denomTextActive]}>−</Text>
+                          </Pressable>
+                          <Text style={[styles.denomText, qty > 0 && styles.denomTextActive]}>
+                            ₹{note} × {qty}
+                          </Text>
+                          <Pressable
+                            onPress={() => {
+                              const next = { ...cashNotes, [note]: qty + 1 };
+                              setCashNotes(next);
+                              applyDenom(next, cashOthers);
+                            }}
+                          >
+                            <Text style={[styles.denomText, qty > 0 && styles.denomTextActive]}>+</Text>
+                          </Pressable>
+                        </View>
+                      );
+                    })}
+                    <Pressable
+                      style={[styles.denomBtn, cashTendered === String(exactRupees) && styles.denomBtnActive]}
+                      onPress={() => setCashTendered(String(exactRupees))}
+                    >
+                      <Text style={[styles.denomText, cashTendered === String(exactRupees) && styles.denomTextActive]}>
+                        Exact
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                    <TextInput
+                      value={cashOthers}
+                      onChangeText={(v) => {
+                        setCashOthers(v);
+                        applyDenom(cashNotes, v);
+                      }}
+                      keyboardType="numeric"
+                      placeholder="Others ₹ (e.g. 30)"
+                      style={[styles.couponInput, { flex: 1 }]}
+                    />
+                    <TextInput
+                      value={cashTendered}
+                      onChangeText={setCashTendered}
+                      keyboardType="numeric"
+                      placeholder="Total Cash (₹)"
+                      style={[styles.couponInput, { flex: 1 }]}
+                    />
+                  </View>
+
+                  {parts.length > 0 && (
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#007185' }}>
+                      {parts.join(' + ')} = Total ₹{Number(cashTendered || 0).toFixed(2)}
+                    </Text>
+                  )}
+
+                  {cashPaise >= activeOrder.totalCents && cashPaise > 0 ? (
+                    <View style={styles.changeReturnBox}>
+                      <Text style={styles.changeReturnText}>
+                        Return Balance to Customer: {formatCurrency(changeReturnPaise)}
+                      </Text>
+                    </View>
+                  ) : shortPaise > 0 ? (
+                    <View style={styles.shortCashBox}>
+                      <Text style={styles.shortCashText}>
+                        Pending from Customer: {formatCurrency(shortPaise)}
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  <Pressable
+                    style={[styles.actionBtn, styles.pushedGreenBtn]}
+                    disabled={busy}
+                    onPress={() => void handleSettle('CASH')}
+                  >
+                    <Text style={styles.actionBtnText}>✅ Confirm Cash Received &amp; Close Bill</Text>
+                  </Pressable>
+                </View>
+              );
+            })()}
+          </>
+        )}
 
         <Pressable style={styles.voidBtn} onPress={handleCancelOrder}>
           <Text style={{ color: '#b12704', fontWeight: '700', fontSize: 12 }}>Void / Cancel Order</Text>
