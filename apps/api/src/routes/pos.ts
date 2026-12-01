@@ -777,13 +777,20 @@ export function createPosRouter(db: DatabaseSync): Router {
       return;
     }
     const now = new Date().toISOString();
-    db.prepare('UPDATE orders SET delivered_at = COALESCE(delivered_at, ?) WHERE id = ?').run(
-      now,
-      orderId
-    );
     db.prepare(
-      "UPDATE order_items SET kot_status = 'SERVED', served_at = COALESCE(served_at, ?) WHERE order_id = ? AND kot_sent = 1"
+      "UPDATE order_items SET kot_status = 'SERVED', served_at = COALESCE(served_at, ?) WHERE order_id = ? AND kot_sent = 1 AND kot_status = 'READY'"
     ).run(now, orderId);
+    const pendingRow = db
+      .prepare(
+        "SELECT COUNT(*) as cnt FROM order_items WHERE order_id = ? AND kot_sent = 1 AND kot_status IN ('NEW', 'PREPARING')"
+      )
+      .get(orderId) as { cnt: number };
+    if (pendingRow.cnt === 0) {
+      db.prepare('UPDATE orders SET delivered_at = COALESCE(delivered_at, ?) WHERE id = ?').run(
+        now,
+        orderId
+      );
+    }
     res.json({ order: hydrateOrder(db, orderId) });
   });
 

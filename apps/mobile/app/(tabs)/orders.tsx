@@ -84,9 +84,8 @@ export default function KitchenAndDeliveryScreen() {
   const deliveryOrders = orders.filter((o) => {
     if (o.status === 'CANCELLED' || o.deliveredAt) return false;
     if (serviceMode === 'SERVER_ASSISTANCE') {
-      const allReady =
-        o.items.length > 0 && o.items.every((i) => i.kotStatus === 'READY' || i.kotStatus === 'SERVED');
-      return o.orderType === 'TAKEAWAY' || (o.orderType === 'DINE_IN' && allReady);
+      const hasReady = o.items.some((i) => i.kotStatus === 'READY');
+      return o.orderType === 'TAKEAWAY' || (o.orderType === 'DINE_IN' && hasReady);
     }
     return o.orderType === 'TAKEAWAY';
   });
@@ -224,7 +223,10 @@ export default function KitchenAndDeliveryScreen() {
             const allReady =
               o.items.length > 0 &&
               o.items.every((i) => i.kotStatus === 'READY' || i.kotStatus === 'SERVED');
-            const readyToCollect = (o.orderType === 'DINE_IN' || Boolean(o.paidAt)) && allReady;
+            const hasReady = o.items.some((i) => i.kotStatus === 'READY');
+            const readyToCollect =
+              (o.orderType === 'DINE_IN' && serviceMode === 'SERVER_ASSISTANCE' && hasReady) ||
+              (Boolean(o.paidAt) && allReady);
             const tokenLabel = o.orderType === 'DINE_IN' ? `Table ${o.tableNumber || ''}` : o.tokenNumber || o.billNumber;
             return (
               <View style={[styles.card, readyToCollect && { borderColor: '#007600', borderWidth: 2 }]}>
@@ -233,7 +235,7 @@ export default function KitchenAndDeliveryScreen() {
                     {o.orderType === 'DINE_IN' ? `🍽️ ${o.tableNumber || 'Table'}` : o.tokenNumber || 'TAKEAWAY'} · {o.billNumber}
                   </Text>
                   <Text style={{ fontWeight: '700', color: o.paidAt || o.orderType === 'DINE_IN' ? '#007600' : '#b12704' }}>
-                    {o.orderType === 'DINE_IN' ? 'DINE-IN' : o.paidAt ? 'PAID' : 'UNPAID'} · {allReady ? 'READY' : o.status}
+                    {o.orderType === 'DINE_IN' ? 'DINE-IN' : o.paidAt ? 'PAID' : 'UNPAID'} · {allReady ? 'READY' : hasReady ? 'PARTIAL READY' : o.status}
                   </Text>
                 </View>
                 <Text style={styles.meta}>

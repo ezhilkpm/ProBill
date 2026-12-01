@@ -166,6 +166,11 @@ export default function TablesScreen() {
                   {ord.items.length} item(s) · {formatCurrency(ord.totalCents)}
                 </Text>
               )}
+              {stage.breakdown ? (
+                <Text style={{ fontSize: 10, fontWeight: '700', color: '#334155', marginTop: 2 }}>
+                  {stage.breakdown}
+                </Text>
+              ) : null}
               <View style={{ alignSelf: 'flex-start', backgroundColor: stage.badgeBg, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10, marginTop: 6 }}>
                 <Text style={{ fontSize: 11, fontWeight: '800', color: stage.text }}>
                   {stage.label}

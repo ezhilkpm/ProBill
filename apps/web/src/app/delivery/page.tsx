@@ -28,9 +28,11 @@ export default function DeliveryCounterPage() {
     const readyList = list.filter(
       (o) =>
         !o.deliveredAt &&
-        (o.orderType === 'DINE_IN' || Boolean(o.paidAt)) &&
-        o.items.length > 0 &&
-        o.items.every((i) => i.kotStatus === 'READY' || i.kotStatus === 'SERVED')
+        (o.orderType === 'DINE_IN'
+          ? mode === 'SERVER_ASSISTANCE' && o.items.some((i) => i.kotStatus === 'READY')
+          : Boolean(o.paidAt) &&
+            o.items.length > 0 &&
+            o.items.every((i) => i.kotStatus === 'READY' || i.kotStatus === 'SERVED'))
     );
 
     const nextIds = new Set<string>();
@@ -78,8 +80,12 @@ export default function DeliveryCounterPage() {
     }
   };
 
-  const isReadyForPickup = (o: RestaurantOrder) =>
-    o.items.length > 0 && o.items.every((i) => i.kotStatus === 'READY' || i.kotStatus === 'SERVED');
+  const isReadyForPickup = (o: RestaurantOrder) => {
+    if (o.orderType === 'DINE_IN' && serviceMode === 'SERVER_ASSISTANCE') {
+      return o.items.some((i) => i.kotStatus === 'READY');
+    }
+    return o.items.length > 0 && o.items.every((i) => i.kotStatus === 'READY' || i.kotStatus === 'SERVED');
+  };
 
   const readyForPickup = orders.filter(
     (o) => !o.deliveredAt && (o.orderType === 'DINE_IN' || Boolean(o.paidAt)) && isReadyForPickup(o)

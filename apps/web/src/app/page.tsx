@@ -263,6 +263,11 @@ export default function PosTerminalPage() {
                     {ord.items.length} item(s) · {formatCurrency(ord.totalCents)}
                   </div>
                 )}
+                {stage.breakdown && (
+                  <div style={{ fontSize: 11, fontWeight: 700, color: '#334155' }}>
+                    {stage.breakdown}
+                  </div>
+                )}
                 <div style={{ marginTop: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <span
                     style={{

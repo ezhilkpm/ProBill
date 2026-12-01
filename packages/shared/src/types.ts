@@ -322,6 +322,7 @@ export type TableQueueStage =
 export interface TableQueueDisplay {
   stage: TableQueueStage;
   label: string;
+  breakdown?: string;
   bg: string;
   border: string;
   badgeBg: string;
@@ -363,30 +364,46 @@ export function getTableQueueDisplay(
       text: '#a16207',
     };
   }
-  if (kotItems.some((i) => i.kotStatus === 'PREPARING')) {
+
+  const newCount = kotItems.filter((i) => i.kotStatus === 'NEW').length;
+  const prepCount = kotItems.filter((i) => i.kotStatus === 'PREPARING').length;
+  const readyCount = kotItems.filter((i) => i.kotStatus === 'READY').length;
+  const servedCount = kotItems.filter((i) => i.kotStatus === 'SERVED').length;
+  const activeBuckets = [newCount, prepCount, readyCount, servedCount].filter((n) => n > 0).length;
+  const breakdownParts: string[] = [];
+  if (newCount > 0) breakdownParts.push(`⏳ ${newCount} Queue`);
+  if (prepCount > 0) breakdownParts.push(`🔥 ${prepCount} Prep`);
+  if (readyCount > 0) breakdownParts.push(`✅ ${readyCount} Ready`);
+  if (servedCount > 0) breakdownParts.push(`🍽️ ${servedCount} Served`);
+  const breakdown = activeBuckets > 1 ? breakdownParts.join(' · ') : undefined;
+
+  if (prepCount > 0) {
     return {
       stage: 'PREPARING',
       label: '🔥 PREPARING',
+      breakdown,
       bg: '#fff7ed',
       border: '#ea580c',
       badgeBg: '#ffedd5',
       text: '#c2410c',
     };
   }
-  if (kotItems.some((i) => i.kotStatus === 'NEW')) {
+  if (newCount > 0) {
     return {
       stage: 'QUEUED',
       label: '⏳ IN KITCHEN QUEUE',
+      breakdown,
       bg: '#eff6ff',
       border: '#2563eb',
       badgeBg: '#dbeafe',
       text: '#1d4ed8',
     };
   }
-  if (kotItems.some((i) => i.kotStatus === 'READY')) {
+  if (readyCount > 0) {
     return {
       stage: 'READY',
       label: '✅ READY TO SERVE',
+      breakdown,
       bg: '#ecfdf5',
       border: '#10b981',
       badgeBg: '#d1fae5',
@@ -396,6 +413,7 @@ export function getTableQueueDisplay(
   return {
     stage: 'SERVED',
     label: '🍽️ SERVED',
+    breakdown,
     bg: '#f0fdfa',
     border: '#0d9488',
     badgeBg: '#ccfbf1',
