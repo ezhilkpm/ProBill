@@ -25,34 +25,40 @@ function StatusBanner() {
 }
 
 function ReadyPopupModal() {
-  const { readyPopup, dismissReadyPopup, markReadyItemServed } = useMobileStore();
-  if (!readyPopup) return null;
+  const { user, readyPopup, dismissReadyPopup, markReadyItemServed } = useMobileStore();
+  if (!readyPopup || user?.role !== 'WAITER') return null;
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={dismissReadyPopup}>
       <View style={styles.readyBackdrop}>
         <View style={styles.readyCard}>
-          <Text style={styles.readyBadge}>🔔 KITCHEN READY</Text>
-          <Text style={styles.readyTable}>{readyPopup.tableLabel}</Text>
-          <Text style={styles.readyDish}>
-            {readyPopup.quantity}× {readyPopup.itemName} is READY!
-          </Text>
-          <Text style={styles.readyHint}>
-            Collect from Kitchen, serve to the table, and tap Served below.
-          </Text>
-          <Pressable
-            style={styles.readyServeBtn}
-            onPress={() => {
-              void markReadyItemServed(readyPopup.orderId, readyPopup.itemId).catch(() =>
-                dismissReadyPopup()
-              );
-            }}
-          >
-            <Text style={styles.readyServeText}>✅ Collected &amp; Served</Text>
-          </Pressable>
-          <Pressable style={styles.readyDismissBtn} onPress={dismissReadyPopup}>
-            <Text style={styles.readyDismissText}>Dismiss</Text>
-          </Pressable>
+          <Text style={styles.readyBadge}>🔔 READY TO SERVE</Text>
+
+          <View style={{ alignItems: 'center', gap: 10 }}>
+            <Text style={styles.readyTable}>{readyPopup.tableLabel}</Text>
+            <Text style={styles.readyDish}>
+              {readyPopup.quantity}× {readyPopup.itemName}
+            </Text>
+            <Text style={styles.readyHint}>
+              is ready to serve. Please collect from kitchen.
+            </Text>
+          </View>
+
+          <View style={{ width: '100%', gap: 10 }}>
+            <Pressable style={styles.readyOkBtn} onPress={dismissReadyPopup}>
+              <Text style={styles.readyOkText}>OK</Text>
+            </Pressable>
+            <Pressable
+              style={styles.readyServeBtn}
+              onPress={() => {
+                void markReadyItemServed(readyPopup.orderId, readyPopup.itemId).catch(() =>
+                  dismissReadyPopup()
+                );
+              }}
+            >
+              <Text style={styles.readyServeText}>✅ Collected &amp; Mark Served</Text>
+            </Pressable>
+          </View>
         </View>
       </View>
     </Modal>
@@ -139,69 +145,75 @@ const styles = StyleSheet.create({
   },
   readyBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(19, 25, 33, 0.82)',
+    backgroundColor: 'rgba(19, 25, 33, 0.85)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    padding: 16,
   },
   readyCard: {
-    width: '100%',
-    maxWidth: 360,
+    width: '92%',
+    minHeight: '75%',
     backgroundColor: '#ecfdf5',
-    borderWidth: 3,
+    borderWidth: 4,
     borderColor: '#10b981',
-    borderRadius: 20,
-    padding: 24,
+    borderRadius: 24,
+    padding: 28,
     alignItems: 'center',
-    gap: 12,
+    justifyContent: 'space-between',
   },
   readyBadge: {
     backgroundColor: '#10b981',
     color: '#ffffff',
     fontWeight: '900',
-    fontSize: 13,
-    paddingHorizontal: 14,
-    paddingVertical: 5,
-    borderRadius: 14,
+    fontSize: 16,
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+    borderRadius: 18,
     overflow: 'hidden',
   },
   readyTable: {
-    fontSize: 34,
+    fontSize: 56,
     fontWeight: '900',
     color: '#065f46',
     textAlign: 'center',
   },
   readyDish: {
-    fontSize: 22,
+    fontSize: 28,
     fontWeight: '800',
     color: '#0f1111',
     textAlign: 'center',
   },
   readyHint: {
-    fontSize: 13,
+    fontSize: 18,
+    fontWeight: '700',
     color: '#047857',
     textAlign: 'center',
+    lineHeight: 26,
+  },
+  readyOkBtn: {
+    width: '100%',
+    backgroundColor: '#16a34a',
+    paddingVertical: 18,
+    borderRadius: 16,
+    alignItems: 'center',
+  },
+  readyOkText: {
+    color: '#ffffff',
+    fontWeight: '900',
+    fontSize: 20,
   },
   readyServeBtn: {
     width: '100%',
-    backgroundColor: '#16a34a',
-    paddingVertical: 15,
+    backgroundColor: '#d1fae5',
+    borderWidth: 2,
+    borderColor: '#10b981',
+    paddingVertical: 14,
     borderRadius: 14,
     alignItems: 'center',
-    marginTop: 6,
   },
   readyServeText: {
-    color: '#ffffff',
-    fontWeight: '900',
-    fontSize: 16,
-  },
-  readyDismissBtn: {
-    paddingVertical: 8,
-    paddingHorizontal: 18,
-  },
-  readyDismissText: {
-    color: '#565959',
-    fontWeight: '700',
-    fontSize: 13,
+    color: '#065f46',
+    fontWeight: '800',
+    fontSize: 15,
   },
 });
