@@ -1,10 +1,15 @@
 import type {
   AdminConfig,
+  ApkBuildStatus,
   AuthResponse,
+  BackupRecord,
+  BackupSettings,
+  BackupType,
   BillSettings,
   Coupon,
   DailyMakePlanRow,
   DailyReport,
+  DiagnosisReport,
   DiningTable,
   DishIngredient,
   KitchenStation,
@@ -632,5 +637,61 @@ export class RestaurantApiClient {
     if (params?.to) qs.set('to', params.to);
     const query = qs.toString();
     return this.request<{ report: DailyReport }>(`/reports/daily${query ? `?${query}` : ''}`);
+  }
+
+  getSystemBackups(): Promise<{ backups: BackupRecord[]; settings: BackupSettings }> {
+    return this.request<{ backups: BackupRecord[]; settings: BackupSettings }>('/admin/system/backups');
+  }
+
+  updateBackupSettings(settings: Partial<BackupSettings>): Promise<{ settings: BackupSettings }> {
+    return this.request<{ settings: BackupSettings }>('/admin/system/backup-settings', {
+      method: 'PATCH',
+      body: JSON.stringify(settings),
+    });
+  }
+
+  createBackup(type: BackupType): Promise<{ backup: BackupRecord }> {
+    return this.request<{ backup: BackupRecord }>('/admin/system/backups', {
+      method: 'POST',
+      body: JSON.stringify({ type }),
+    });
+  }
+
+  restoreBackup(id: string): Promise<{ restored: boolean; safetyBackupId: string; summary: string }> {
+    return this.request<{ restored: boolean; safetyBackupId: string; summary: string }>(
+      `/admin/system/restore/${id}`,
+      { method: 'POST' }
+    );
+  }
+
+  deleteBackup(id: string): Promise<{ deleted: boolean }> {
+    return this.request<{ deleted: boolean }>(`/admin/system/backups/${id}`, {
+      method: 'DELETE',
+    });
+  }
+
+  getBackupDownloadUrl(id: string): string {
+    return `${this.config.baseUrl}/admin/system/backups/${id}/download`;
+  }
+
+  runSystemDiagnosis(autoFix = true): Promise<{ report: DiagnosisReport }> {
+    return this.request<{ report: DiagnosisReport }>('/admin/system/diagnose', {
+      method: 'POST',
+      body: JSON.stringify({ autoFix }),
+    });
+  }
+
+  getApkBuildStatus(): Promise<{ build: ApkBuildStatus | null }> {
+    return this.request<{ build: ApkBuildStatus | null }>('/admin/system/apk-status');
+  }
+
+  triggerApkBuild(githubToken?: string): Promise<{ triggered: boolean; message: string; htmlUrl?: string }> {
+    return this.request<{ triggered: boolean; message: string; htmlUrl?: string }>(
+      '/admin/system/trigger-apk-build',
+      {
+        method: 'POST',
+        body: JSON.stringify({ githubToken }),
+      }
+    );
   }
 }

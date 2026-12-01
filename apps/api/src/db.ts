@@ -211,6 +211,31 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
       is_active INTEGER NOT NULL DEFAULT 1,
       sort_order INTEGER NOT NULL DEFAULT 0
     );
+
+    CREATE TABLE IF NOT EXISTS system_backups (
+      id TEXT PRIMARY KEY,
+      type TEXT NOT NULL,
+      trigger_type TEXT NOT NULL DEFAULT 'MANUAL',
+      file_name TEXT NOT NULL,
+      file_path TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'READY',
+      integrity_ok INTEGER NOT NULL DEFAULT 1,
+      summary TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS backup_settings (
+      id TEXT PRIMARY KEY,
+      auto_backup_enabled INTEGER NOT NULL DEFAULT 1,
+      full_backup_interval_hours INTEGER NOT NULL DEFAULT 12,
+      db_backup_interval_hours INTEGER NOT NULL DEFAULT 4,
+      retention_count INTEGER NOT NULL DEFAULT 15,
+      last_full_backup_at TEXT,
+      last_db_backup_at TEXT
+    );
+    INSERT OR IGNORE INTO backup_settings (id, auto_backup_enabled, full_backup_interval_hours, db_backup_interval_hours, retention_count)
+    VALUES ('default', 1, 12, 4, 15);
   `);
 
   // Safe migrations for existing DBs

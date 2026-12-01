@@ -420,3 +420,51 @@ export function getTableQueueDisplay(
     text: '#0f766e',
   };
 }
+
+export type BackupType = 'FULL' | 'DB';
+
+export interface BackupRecord {
+  id: string;
+  type: BackupType;
+  trigger: 'AUTO' | 'MANUAL' | 'PRE_RESTORE';
+  fileName: string;
+  sizeBytes: number;
+  status: 'READY' | 'FAILED';
+  integrityOk: boolean;
+  summary: string;
+  createdAt: string;
+}
+
+export interface BackupSettings {
+  autoBackupEnabled: boolean;
+  fullBackupIntervalHours: number;
+  dbBackupIntervalHours: number;
+  retentionCount: number;
+  lastFullBackupAt: string | null;
+  lastDbBackupAt: string | null;
+}
+
+export interface DiagnosisCheck {
+  id: string;
+  name: string;
+  status: 'OK' | 'FIXED' | 'ERROR';
+  details: string;
+  autoFixed: boolean;
+}
+
+export interface DiagnosisReport {
+  overallStatus: 'HEALTHY' | 'FIXED' | 'ERROR';
+  checkedAt: string;
+  checks: DiagnosisCheck[];
+  summary: string;
+}
+
+export interface ApkBuildStatus {
+  runId: number;
+  status: string;
+  conclusion: string | null;
+  headSha: string;
+  updatedAt: string;
+  htmlUrl: string;
+  apkUrl: string;
+}

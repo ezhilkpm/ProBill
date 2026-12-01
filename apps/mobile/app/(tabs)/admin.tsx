@@ -17,7 +17,11 @@ import {
 import {
   formatCurrency,
   type AdminConfig,
+  type ApkBuildStatus,
+  type BackupRecord,
+  type BackupSettings,
   type DailyReport,
+  type DiagnosisReport,
   type DiningTable,
   type DishIngredient,
   type MenuCategory,
@@ -40,7 +44,8 @@ type AdminTab =
   | 'bill'
   | 'staff'
   | 'activity'
-  | 'mobile';
+  | 'mobile'
+  | 'backup';
 
 const APK_URL = 'https://github.com/ezhilkpm/ProBill/releases/latest/download/bistropos.apk';
 
@@ -110,6 +115,10 @@ export default function MobileAdminScreen() {
   const [payDays, setPayDays] = useState('26');
   const [payBonus, setPayBonus] = useState('0');
   const [payDeductions, setPayDeductions] = useState('0');
+  const [backups, setBackups] = useState<BackupRecord[]>([]);
+  const [backupSettings, setBackupSettings] = useState<BackupSettings | null>(null);
+  const [diagReport, setDiagReport] = useState<DiagnosisReport | null>(null);
+  const [apkBuild, setApkBuild] = useState<ApkBuildStatus | null>(null);
 
   const loadAdmin = useCallback(() => {
     Promise.all([
@@ -148,6 +157,16 @@ export default function MobileAdminScreen() {
         setLogs(aRes.logs.slice(0, 25));
         setMetrics(aRes.metrics);
         setReport(rRes.report);
+        Promise.all([
+          api.getSystemBackups().catch(() => null),
+          api.getApkBuildStatus().catch(() => null),
+        ]).then(([bkRes, apkRes]) => {
+          if (bkRes) {
+            setBackups(bkRes.backups);
+            setBackupSettings(bkRes.settings);
+          }
+          if (apkRes) setApkBuild(apkRes.build);
+        });
       })
       .catch(() => {});
   }, [api, payStaffId, reportRange]);
@@ -206,6 +225,7 @@ export default function MobileAdminScreen() {
     { key: 'staff', label: '👥 User Database & Payroll' },
     { key: 'activity', label: '📊 Staff Activity & Efficiency' },
     { key: 'mobile', label: '📱 Mobile App & Export' },
+    { key: 'backup', label: '🛡️ Backup & Diagnosis' },
   ];
 
   return (
@@ -1190,6 +1210,12 @@ export default function MobileAdminScreen() {
           <Text style={styles.heading}>📱 Mobile App &amp; Direct APK</Text>
           <Text style={styles.meta}>Download or share the latest BistroPOS Android APK:</Text>
           <Text style={{ fontSize: 12, color: '#007185', fontWeight: '700' }}>{APK_URL}</Text>
+          {apkBuild && (
+            <Text style={styles.meta}>
+              Latest Build (#{apkBuild.runId} · {apkBuild.headSha}): {apkBuild.status}{' '}
+              {apkBuild.conclusion || ''}
+            </Text>
+          )}
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
             <Pressable
               style={[styles.primaryBtn, { flex: 1 }]}
@@ -1204,7 +1230,162 @@ export default function MobileAdminScreen() {
               <Text style={{ fontWeight: '800', fontSize: 12 }}>📤 Share Link</Text>
             </Pressable>
           </View>
+          <Pressable
+            disabled={busy}
+            style={[styles.secondaryBtn, { alignItems: 'center', marginTop: 4 }]}
+            onPress={async () => {
+              setBusy(true);
+              try {
+                const res = await api.triggerApkBuild();
+                Alert.alert('APK Build', res.message);
+                loadAdmin();
+              } catch (err) {
+                Alert.alert('APK Build', err instanceof Error ? err.message : 'Unable to trigger build');
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <Text style={{ fontWeight: '800', fontSize: 12 }}>🔨 Build Update APK Now</Text>
+          </Pressable>
         </View>
+      )}
+
+      {adminTab === 'backup' && (
+        <>
+          <View style={styles.card}>
+            <Text style={styles.heading}>🩺 Self-Diagnosis &amp; Auto-Heal</Text>
+            <Text style={styles.meta}>
+              Validates DB integrity, table sync, configs, and backups, and auto-fixes safe issues.
+            </Text>
+            <Pressable
+              disabled={busy}
+              style={styles.primaryBtn}
+              onPress={async () => {
+                setBusy(true);
+                try {
+                  const res = await api.runSystemDiagnosis(true);
+                  setDiagReport(res.report);
+                  loadAdmin();
+                  Alert.alert(res.report.overallStatus, res.report.summary);
+                } catch (err) {
+                  Alert.alert('Diagnosis Error', err instanceof Error ? err.message : 'Failed');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <Text style={styles.primaryBtnText}>🔍 Run Self-Diagnosis &amp; Auto-Fix</Text>
+            </Pressable>
+            {diagReport &&
+              diagReport.checks.map((c) => (
+                <View key={c.id} style={styles.listRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontWeight: '700', fontSize: 12 }}>
+                      {c.status === 'OK' ? '✅' : c.status === 'FIXED' ? '🛠️' : '❌'} {c.name}
+                    </Text>
+                    <Text style={styles.meta}>{c.details}</Text>
+                  </View>
+                </View>
+              ))}
+          </View>
+
+          {backupSettings && (
+            <View style={styles.card}>
+              <Text style={styles.heading}>⏰ Auto-Backup Schedule</Text>
+              <View style={styles.switchRow}>
+                <Text style={styles.switchLabel}>Auto-Backup Enabled</Text>
+                <Switch
+                  value={backupSettings.autoBackupEnabled}
+                  onValueChange={async (val) => {
+                    const res = await api.updateBackupSettings({ autoBackupEnabled: val });
+                    setBackupSettings(res.settings);
+                  }}
+                />
+              </View>
+              <Text style={styles.meta}>
+                Full Code+DB: every {backupSettings.fullBackupIntervalHours}h · Database: every{' '}
+                {backupSettings.dbBackupIntervalHours}h
+              </Text>
+            </View>
+          )}
+
+          <View style={styles.card}>
+            <Text style={styles.heading}>💾 Backups &amp; Safe Restore ({backups.length})</Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Pressable
+                disabled={busy}
+                style={[styles.primaryBtn, { flex: 1 }]}
+                onPress={async () => {
+                  setBusy(true);
+                  try {
+                    await api.createBackup('FULL');
+                    loadAdmin();
+                    Alert.alert('Backup', 'Full Code + DB backup created!');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                <Text style={styles.primaryBtnText}>📦 Full Backup</Text>
+              </Pressable>
+              <Pressable
+                disabled={busy}
+                style={[styles.secondaryBtn, { flex: 1, alignItems: 'center', justifyContent: 'center' }]}
+                onPress={async () => {
+                  setBusy(true);
+                  try {
+                    await api.createBackup('DB');
+                    loadAdmin();
+                    Alert.alert('Backup', 'Database backup created!');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                <Text style={{ fontWeight: '800', fontSize: 12 }}>🗄️ DB Backup</Text>
+              </Pressable>
+            </View>
+            {backups.map((b) => (
+              <View key={b.id} style={styles.listRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontWeight: '800', fontSize: 12 }}>
+                    {b.type} · {b.fileName}
+                  </Text>
+                  <Text style={styles.meta}>
+                    {b.trigger} · {(b.sizeBytes / 1024).toFixed(1)} KB · {b.summary}
+                  </Text>
+                </View>
+                <Pressable
+                  style={styles.releaseBtn}
+                  onPress={() =>
+                    Alert.alert(
+                      'Safe Restore?',
+                      `Validate & restore from ${b.fileName}? A pre-restore safety snapshot will be created first.`,
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Restore',
+                          onPress: async () => {
+                            try {
+                              const r = await api.restoreBackup(b.id);
+                              loadAdmin();
+                              Alert.alert('Restored Safely', r.summary);
+                            } catch (err) {
+                              Alert.alert('Aborted', err instanceof Error ? err.message : 'Restore failed');
+                            }
+                          },
+                        },
+                      ]
+                    )
+                  }
+                >
+                  <Text style={{ fontWeight: '700', fontSize: 11 }}>♻️ Restore</Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        </>
       )}
 
       <Modal

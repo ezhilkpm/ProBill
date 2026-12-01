@@ -4,8 +4,12 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   formatCurrency,
   type AdminConfig,
+  type ApkBuildStatus,
+  type BackupRecord,
+  type BackupSettings,
   type BillSettings,
   type Coupon,
+  type DiagnosisReport,
   type DiningTable,
   type DishIngredient,
   type KitchenStation,
@@ -24,7 +28,7 @@ import {
 import { PrintableReceipt } from '@/components/PrintableReceipt';
 import { usePosStore } from '@/lib/store';
 
-type AdminTab = 'setup' | 'menu' | 'tables' | 'kitchens' | 'payments' | 'coupons' | 'bill' | 'staff' | 'activity' | 'mobile';
+type AdminTab = 'setup' | 'menu' | 'tables' | 'kitchens' | 'payments' | 'coupons' | 'bill' | 'staff' | 'activity' | 'mobile' | 'backup';
 
 function readImageAsDataUrl(file: File, maxDim = 512): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -84,6 +88,12 @@ export default function AdminPage() {
   const [newIngQty, setNewIngQty] = useState('100');
   const [aiBusyId, setAiBusyId] = useState<string | null>(null);
   const [mobileShareUrl, setMobileShareUrl] = useState('https://bistropos-mobile.onrender.com');
+  const [backups, setBackups] = useState<BackupRecord[]>([]);
+  const [backupSettings, setBackupSettings] = useState<BackupSettings | null>(null);
+  const [diagReport, setDiagReport] = useState<DiagnosisReport | null>(null);
+  const [apkBuild, setApkBuild] = useState<ApkBuildStatus | null>(null);
+  const [githubPat, setGithubPat] = useState('');
+  const [systemBusy, setSystemBusy] = useState(false);
 
   // New Table form
   const [newTableNum, setNewTableNum] = useState('TB-1');
@@ -167,6 +177,18 @@ export default function AdminPage() {
     if (!payStaffId && sRes.staff.length > 0) {
       setPayStaffId(sRes.staff[0].id);
     }
+    Promise.all([
+      api.getSystemBackups().catch(() => null),
+      api.getApkBuildStatus().catch(() => null),
+    ]).then(([bkRes, apkRes]) => {
+      if (bkRes) {
+        setBackups(bkRes.backups);
+        setBackupSettings(bkRes.settings);
+      }
+      if (apkRes) {
+        setApkBuild(apkRes.build);
+      }
+    });
   }, [api, payStaffId, logStaffFilter, newIngId]);
 
   useEffect(() => {
@@ -426,6 +448,7 @@ export default function AdminPage() {
         {tabBtn('staff', '👥 User Database & Payroll')}
         {tabBtn('activity', '📊 Staff Activity & Efficiency')}
         {tabBtn('mobile', '📱 Mobile App & Export')}
+        {tabBtn('backup', '🛡️ Backup & Self-Diagnosis')}
       </div>
 
       {tab === 'setup' && billForm && (
@@ -2289,6 +2312,343 @@ export default function AdminPage() {
             <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
               Built automatically by GitHub Actions (<code>.github/workflows/build-apk.yml</code>) on every mobile update.
             </div>
+            {apkBuild && (
+              <div style={{ background: '#f7fafa', border: '1px solid var(--amz-border)', borderRadius: 8, padding: 10, fontSize: 12 }}>
+                <strong>Latest APK Build (#{apkBuild.runId} · {apkBuild.headSha}):</strong>{' '}
+                <span style={{ fontWeight: 700, color: apkBuild.conclusion === 'success' ? '#007600' : '#b76e00' }}>
+                  {apkBuild.status} {apkBuild.conclusion ? `(${apkBuild.conclusion})` : ''}
+                </span>{' '}
+                · <a href={apkBuild.htmlUrl} target="_blank" rel="noreferrer" style={{ color: '#007185', fontWeight: 700 }}>View Build Log →</a>
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                className="input"
+                type="password"
+                style={{ flex: 1, minWidth: 220 }}
+                placeholder="GitHub Token (optional if set on server) to trigger APK build"
+                value={githubPat}
+                onChange={(e) => setGithubPat(e.target.value)}
+              />
+              <button
+                type="button"
+                disabled={systemBusy}
+                className="btn btn-primary"
+                onClick={async () => {
+                  setSystemBusy(true);
+                  try {
+                    const res = await api.triggerApkBuild(githubPat.trim() || undefined);
+                    notify(res.message);
+                    const st = await api.getApkBuildStatus().catch(() => null);
+                    if (st) setApkBuild(st.build);
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : 'Unable to trigger APK build');
+                  } finally {
+                    setSystemBusy(false);
+                  }
+                }}
+              >
+                {systemBusy ? '⏳ Triggering...' : '🔨 Build Update APK Now'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'backup' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 18 }}>🩺 System Self-Diagnosis &amp; Auto-Heal</h2>
+                <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                  Validates SQLite integrity, schema, workspace scripts, table sync, and backups; auto-fixes safe issues without risking live data.
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={systemBusy}
+                className="btn btn-primary"
+                onClick={async () => {
+                  setSystemBusy(true);
+                  try {
+                    const res = await api.runSystemDiagnosis(true);
+                    setDiagReport(res.report);
+                    await loadAll();
+                    notify(res.report.summary);
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : 'Diagnosis failed');
+                  } finally {
+                    setSystemBusy(false);
+                  }
+                }}
+              >
+                {systemBusy ? '⏳ Running Diagnosis...' : '🔍 Run Self-Diagnosis & Auto-Fix'}
+              </button>
+            </div>
+
+            {diagReport && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    fontWeight: 800,
+                    fontSize: 13,
+                    background:
+                      diagReport.overallStatus === 'HEALTHY'
+                        ? '#dcfce7'
+                        : diagReport.overallStatus === 'FIXED'
+                          ? '#fef9c3'
+                          : '#fee2e2',
+                    color:
+                      diagReport.overallStatus === 'HEALTHY'
+                        ? '#166534'
+                        : diagReport.overallStatus === 'FIXED'
+                          ? '#854d0e'
+                          : '#991b1b',
+                  }}
+                >
+                  {diagReport.overallStatus}: {diagReport.summary}
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 8 }}>
+                  {diagReport.checks.map((c) => (
+                    <div
+                      key={c.id}
+                      style={{
+                        border: '1px solid var(--amz-border)',
+                        borderRadius: 8,
+                        padding: 10,
+                        background: '#f7fafa',
+                        fontSize: 12,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
+                        <span>{c.name}</span>
+                        <span
+                          style={{
+                            color: c.status === 'OK' ? '#166534' : c.status === 'FIXED' ? '#a16207' : '#b12704',
+                          }}
+                        >
+                          {c.status === 'OK' ? '✅ OK' : c.status === 'FIXED' ? '🛠️ AUTO-FIXED' : '❌ ERROR'}
+                        </span>
+                      </div>
+                      <div style={{ color: 'var(--amz-muted)', marginTop: 4 }}>{c.details}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {backupSettings && (
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <h2 style={{ margin: 0, fontSize: 18 }}>⏰ Auto-Backup Schedule Settings</h2>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: 13 }}>
+                  <input
+                    type="checkbox"
+                    checked={backupSettings.autoBackupEnabled}
+                    onChange={(e) =>
+                      setBackupSettings({ ...backupSettings, autoBackupEnabled: e.target.checked })
+                    }
+                  />
+                  Enable Automatic Backups
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                  Full Code + DB Backup Interval (Hours)
+                  <input
+                    className="input"
+                    type="number"
+                    min="1"
+                    value={backupSettings.fullBackupIntervalHours}
+                    onChange={(e) =>
+                      setBackupSettings({
+                        ...backupSettings,
+                        fullBackupIntervalHours: Math.max(1, Number(e.target.value || 12)),
+                      })
+                    }
+                  />
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                  Database Backup Interval (Hours)
+                  <input
+                    className="input"
+                    type="number"
+                    min="1"
+                    value={backupSettings.dbBackupIntervalHours}
+                    onChange={(e) =>
+                      setBackupSettings({
+                        ...backupSettings,
+                        dbBackupIntervalHours: Math.max(1, Number(e.target.value || 4)),
+                      })
+                    }
+                  />
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                  Keep Latest Backups (Count)
+                  <input
+                    className="input"
+                    type="number"
+                    min="3"
+                    value={backupSettings.retentionCount}
+                    onChange={(e) =>
+                      setBackupSettings({
+                        ...backupSettings,
+                        retentionCount: Math.max(3, Number(e.target.value || 15)),
+                      })
+                    }
+                  />
+                </label>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                Last Full Backup: <strong>{backupSettings.lastFullBackupAt ? new Date(backupSettings.lastFullBackupAt).toLocaleString() : 'Not yet run'}</strong> · Last DB Backup:{' '}
+                <strong>{backupSettings.lastDbBackupAt ? new Date(backupSettings.lastDbBackupAt).toLocaleString() : 'Not yet run'}</strong>
+              </div>
+              <div>
+                <button
+                  type="button"
+                  disabled={systemBusy}
+                  className="btn btn-primary"
+                  onClick={async () => {
+                    setSystemBusy(true);
+                    try {
+                      const res = await api.updateBackupSettings(backupSettings);
+                      setBackupSettings(res.settings);
+                      notify('Auto-backup schedule saved!');
+                    } finally {
+                      setSystemBusy(false);
+                    }
+                  }}
+                >
+                  💾 Save Backup Schedule
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <h2 style={{ margin: 0, fontSize: 18 }}>💾 Backups &amp; Safe Pre-Validated Restore ({backups.length})</h2>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  disabled={systemBusy}
+                  className="btn btn-primary"
+                  onClick={async () => {
+                    setSystemBusy(true);
+                    try {
+                      await api.createBackup('FULL');
+                      await loadAll();
+                      notify('Full Code + Database + Settings backup created!');
+                    } finally {
+                      setSystemBusy(false);
+                    }
+                  }}
+                >
+                  📦 Create Full Backup Now
+                </button>
+                <button
+                  type="button"
+                  disabled={systemBusy}
+                  className="btn btn-secondary"
+                  onClick={async () => {
+                    setSystemBusy(true);
+                    try {
+                      await api.createBackup('DB');
+                      await loadAll();
+                      notify('Database snapshot backup created!');
+                    } finally {
+                      setSystemBusy(false);
+                    }
+                  }}
+                >
+                  🗄️ Create DB Backup Now
+                </button>
+              </div>
+            </div>
+
+            {backups.length === 0 ? (
+              <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
+                No backups created yet. Click <strong>Create Full Backup Now</strong> or <strong>Create DB Backup Now</strong> above.
+              </div>
+            ) : (
+              backups.map((b) => (
+                <div
+                  key={b.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                    borderBottom: '1px solid #eee',
+                    paddingBottom: 8,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 220 }}>
+                    <div style={{ fontWeight: 700, fontSize: 13 }}>
+                      {b.type === 'FULL' ? '📦 FULL' : '🗄️ DB'} · {b.fileName}{' '}
+                      <span style={{ fontSize: 11, color: b.integrityOk ? '#007600' : '#b12704' }}>
+                        [{b.trigger} · {b.integrityOk ? 'VERIFIED OK' : 'CHECK'}]
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                      {(b.sizeBytes / 1024).toFixed(1)} KB · {new Date(b.createdAt).toLocaleString()} · {b.summary}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <a
+                      href={api.getBackupDownloadUrl(b.id)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-secondary"
+                      style={{ fontSize: 12 }}
+                    >
+                      ⬇️ Download
+                    </a>
+                    <button
+                      type="button"
+                      disabled={systemBusy}
+                      className="btn btn-primary"
+                      style={{ fontSize: 12 }}
+                      onClick={async () => {
+                        if (
+                          !confirm(
+                            `Safely restore from "${b.fileName}"?\n\nThe system will validate SQLite integrity & tables first and take an automatic PRE_RESTORE safety backup of your live database before restoring.`
+                          )
+                        ) {
+                          return;
+                        }
+                        setSystemBusy(true);
+                        try {
+                          const res = await api.restoreBackup(b.id);
+                          await loadAll();
+                          notify(res.summary);
+                        } catch (err) {
+                          notify(err instanceof Error ? `Restore aborted safely: ${err.message}` : 'Restore failed');
+                        } finally {
+                          setSystemBusy(false);
+                        }
+                      }}
+                    >
+                      ♻️ Safe Restore
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: 12, color: '#b12704' }}
+                      onClick={async () => {
+                        await api.deleteBackup(b.id);
+                        await loadAll();
+                      }}
+                    >
+                      🗑️
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
       )}

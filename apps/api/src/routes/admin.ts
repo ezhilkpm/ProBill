@@ -13,6 +13,7 @@ import type {
   StaffUser,
 } from '@amazon-model/shared';
 import { hashPassword, verifyToken } from '../auth.js';
+import { createSystemRouter } from './system.js';
 
 export function createAdminRouter(db: DatabaseSync): Router {
   const router = Router();
@@ -1339,6 +1340,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
       } satisfies StaffPayrollRecord,
     });
   });
+
+  router.use('/system', createSystemRouter(db));
 
   return router;
 }
