@@ -51,9 +51,11 @@ jobs:
         run: cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk bistropos.apk
 
       - name: Upload Release APK
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest-apk
-          name: BistroPOS Android APK
-          files: bistropos.apk
-          overwrite_files: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view latest-apk >/dev/null 2>&1; then
+            gh release upload latest-apk bistropos.apk --clobber
+          else
+            gh release create latest-apk bistropos.apk --title "BistroPOS Android APK" --notes "Automated Android APK release"
+          fi
