@@ -3,6 +3,9 @@ import type { NextFunction, Request, Response } from 'express';
 import type { StaffRole } from '@amazon-model/shared';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'restaurant-billing-dev-secret-change-in-prod';
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+  console.warn('[SECURITY] JWT_SECRET is not set in production! Using insecure fallback secret.');
+}
 
 export interface TokenPayload {
   sub: string;

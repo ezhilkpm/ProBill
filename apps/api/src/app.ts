@@ -8,7 +8,28 @@ import { createStockRouter } from './routes/stock.js';
 
 export function createApp(db: DatabaseSync): Express {
   const app = express();
-  app.use(cors());
+  const rawOrigins = process.env.CORS_ORIGIN?.trim();
+  if (rawOrigins && rawOrigins !== '*') {
+    const allowedOrigins = new Set(
+      rawOrigins
+        .split(',')
+        .map((o) => o.trim())
+        .filter(Boolean)
+    );
+    app.use(
+      cors({
+        origin: (origin, callback) => {
+          if (!origin || allowedOrigins.has(origin)) {
+            callback(null, true);
+            return;
+          }
+          callback(new Error(`Origin ${origin} not allowed by CORS`));
+        },
+      })
+    );
+  } else {
+    app.use(cors());
+  }
   app.use(express.json({ limit: '10mb' }));
 
   app.get('/health', (_req, res) => {

@@ -16,6 +16,7 @@
     "build:api": "npm run build --workspace=@amazon-model/api",
     "build:web": "npm run build --workspace=@amazon-model/web",
     "test:api": "npm run test --workspace=@amazon-model/api",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "print-bridge": "node scripts/print-bridge.mjs"
   }
 }

@@ -16,7 +16,7 @@ import type {
   RestaurantOrder,
   TableStatus,
 } from '@amazon-model/shared';
-import { optionalAuth, type AuthenticatedRequest } from '../auth.js';
+import { requireAuth, type AuthenticatedRequest } from '../auth.js';
 import { dispatchPrintJob, formatReceiptText } from '../printer.js';
 
 interface OrderRow {
@@ -214,7 +214,7 @@ function recalculateOrderTotals(db: DatabaseSync, orderId: string): void {
 
 export function createPosRouter(db: DatabaseSync): Router {
   const router = Router();
-  router.use(optionalAuth);
+  router.use(requireAuth);
 
   router.get('/tables', (req, res) => {
     const includeAll = req.query.all === '1';

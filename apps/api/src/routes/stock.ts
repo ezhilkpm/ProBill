@@ -7,6 +7,7 @@ import type {
   StockIngredient,
   StockMovement,
 } from '@amazon-model/shared';
+import { requireAuth } from '../auth.js';
 
 function getDishIngredients(db: DatabaseSync, menuItemId: string): DishIngredient[] {
   const rows = db
@@ -229,6 +230,7 @@ async function generateWithGeminiOrFallback(
 
 export function createStockRouter(db: DatabaseSync): Router {
   const router = Router();
+  router.use(requireAuth);
 
   router.get('/', (_req, res) => {
     const ings = db

@@ -27,6 +27,12 @@ after(async () => {
 });
 
 describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
+  it('blocks unauthenticated POS and Stock requests with 401', async () => {
+    const anonClient = new RestaurantApiClient({ baseUrl });
+    await assert.rejects(() => anonClient.getOrders(), /authentication required/i);
+    await assert.rejects(() => anonClient.getStock(), /authentication required/i);
+  });
+
   it('runs full Table -> Menu -> Kitchen -> Served -> Add Item -> Send to Biller -> Coupon & Split Payment flow', async () => {
     let token: string | null = null;
     const client = new RestaurantApiClient({ baseUrl, getToken: () => token });

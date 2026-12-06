@@ -6,11 +6,24 @@ services:
     buildCommand: npm install && npm run build:shared && npm run build:api
     startCommand: npm run start --workspace=@amazon-model/api
     healthCheckPath: /health
+    # NOTE FOR LIVE BILLING: Render 'free' uses ephemeral disk (resets DB on redeploy/restart).
+    # For live production, either host API on your local Windows/Ubuntu server OR upgrade to
+    # plan: starter, uncomment the disk block below, and set DB_PATH=/var/data/restaurant-billing.db
+    # disk:
+    #   name: bistropos-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
     envVars:
       - key: NODE_VERSION
         value: 22.14.0
+      - key: NODE_ENV
+        value: production
       - key: DB_PATH
         value: ./restaurant-billing.db
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ORIGIN
+        value: https://bistropos-web-vky7.onrender.com,https://bistropos-mobile.onrender.com,http://localhost:3000
 
   - type: web
     name: bistropos-web
