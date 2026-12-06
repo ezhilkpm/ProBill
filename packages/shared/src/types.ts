@@ -288,6 +288,44 @@ export interface RestaurantOrder {
   payments: Payment[];
 }
 
+export interface DishSaleSummary {
+  itemName: string;
+  quantity: number;
+  revenueCents: number;
+  sharePercent: number;
+}
+
+export interface StaffPerformanceSummary {
+  staffId: string;
+  staffName: string;
+  staffRole: StaffRole | 'COUNTER';
+  billsCount: number;
+  dishesCount: number;
+  revenueCents: number;
+  avgBillCents: number;
+}
+
+export interface DailyExpenseRecord {
+  id: string;
+  title: string;
+  category: string;
+  amountCents: number;
+  paymentMethod: PaymentMethod;
+  notes: string;
+  expenseDate: string;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface DailyTrendPoint {
+  date: string;
+  billsCount: number;
+  dishesCount: number;
+  incomeCents: number;
+  spendCents: number;
+  netCents: number;
+}
+
 export interface DailyReport {
   date: string;
   fromDate: string;
@@ -295,12 +333,25 @@ export interface DailyReport {
   rangeLabel: string;
   paidBillsCount: number;
   openOrdersCount: number;
+  totalDishesSold: number;
   grossSalesCents: number;
   taxCollectedCents: number;
   discountGivenCents: number;
   netRevenueCents: number;
+  stockSpendCents: number;
+  payrollSpendCents: number;
+  loggedExpensesCents: number;
+  totalSpendCents: number;
+  netProfitCents: number;
   byPaymentMethod: Record<PaymentMethod, number>;
+  byOrderType: Record<OrderType, { billsCount: number; revenueCents: number }>;
+  topSellingDish: DishSaleSummary | null;
   topItems: Array<{ itemName: string; quantity: number; revenueCents: number }>;
+  dishSales: DishSaleSummary[];
+  topStaff: StaffPerformanceSummary | null;
+  staffPerformance: StaffPerformanceSummary[];
+  expenses: DailyExpenseRecord[];
+  dailyTrend: DailyTrendPoint[];
 }
 
 export interface StockIngredient {

@@ -7,6 +7,7 @@ import type {
   BackupType,
   BillSettings,
   Coupon,
+  DailyExpenseRecord,
   DailyMakePlanRow,
   DailyReport,
   DiagnosisReport,
@@ -640,6 +641,26 @@ export class RestaurantApiClient {
     if (params?.to) qs.set('to', params.to);
     const query = qs.toString();
     return this.request<{ report: DailyReport }>(`/reports/daily${query ? `?${query}` : ''}`);
+  }
+
+  createExpense(input: {
+    title: string;
+    category: string;
+    amountCents: number;
+    paymentMethod: PaymentMethod;
+    notes?: string;
+    expenseDate?: string;
+  }): Promise<{ expense: DailyExpenseRecord }> {
+    return this.request<{ expense: DailyExpenseRecord }>('/reports/expenses', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  deleteExpense(id: string): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>(`/reports/expenses/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
   }
 
   getSystemBackups(): Promise<{ backups: BackupRecord[]; settings: BackupSettings }> {

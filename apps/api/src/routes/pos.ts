@@ -3,8 +3,11 @@ import type { DatabaseSync } from 'node:sqlite';
 import { Router } from 'express';
 import type {
   BillStatus,
+  DailyExpenseRecord,
   DailyReport,
+  DailyTrendPoint,
   DiningTable,
+  DishSaleSummary,
   KotStatus,
   MenuCategory,
   MenuItem,
@@ -14,6 +17,8 @@ import type {
   PaymentMethod,
   PrinterMode,
   RestaurantOrder,
+  StaffPerformanceSummary,
+  StaffRole,
   TableStatus,
 } from '@amazon-model/shared';
 import { requireAuth, type AuthenticatedRequest } from '../auth.js';
@@ -1171,18 +1176,215 @@ export function createPosRouter(db: DatabaseSync): Router {
       byPaymentMethod[r.method] = r.total;
     }
 
-    const topItems = db
+    const allDishRows = db
       .prepare(
-        `SELECT oi.item_name as itemName, SUM(oi.quantity) as quantity,
-                SUM(oi.unit_price_cents * oi.quantity) as revenueCents
+        `SELECT oi.item_name as itemName,
+                COALESCE(SUM(oi.quantity), 0) as quantity,
+                COALESCE(SUM(oi.unit_price_cents * oi.quantity), 0) as revenueCents
          FROM order_items oi
          JOIN orders o ON o.id = oi.order_id
          WHERE o.status = 'PAID' AND COALESCE(o.paid_at, o.created_at) BETWEEN ? AND ?
          GROUP BY oi.item_name
-         ORDER BY quantity DESC
-         LIMIT 5`
+         ORDER BY quantity DESC, revenueCents DESC`
       )
-      .all(startIso, endIso) as unknown as DailyReport['topItems'];
+      .all(startIso, endIso) as Array<{ itemName: string; quantity: number; revenueCents: number }>;
+
+    const totalDishesSold = allDishRows.reduce((sum, r) => sum + Number(r.quantity || 0), 0);
+    const dishSales: DishSaleSummary[] = allDishRows.map((r) => ({
+      itemName: r.itemName,
+      quantity: Number(r.quantity || 0),
+      revenueCents: Number(r.revenueCents || 0),
+      sharePercent: totalDishesSold > 0 ? Math.round((Number(r.quantity || 0) / totalDishesSold) * 1000) / 10 : 0,
+    }));
+    const topSellingDish = dishSales[0] || null;
+    const topItems = dishSales.slice(0, 5).map(({ itemName, quantity, revenueCents }) => ({
+      itemName,
+      quantity,
+      revenueCents,
+    }));
+
+    const orderTypeRows = db
+      .prepare(
+        `SELECT order_type as orderType, COUNT(*) as billsCount, COALESCE(SUM(total_cents), 0) as revenueCents
+         FROM orders
+         WHERE status = 'PAID' AND COALESCE(paid_at, created_at) BETWEEN ? AND ?
+         GROUP BY order_type`
+      )
+      .all(startIso, endIso) as Array<{ orderType: OrderType; billsCount: number; revenueCents: number }>;
+
+    const byOrderType: Record<OrderType, { billsCount: number; revenueCents: number }> = {
+      DINE_IN: { billsCount: 0, revenueCents: 0 },
+      TAKEAWAY: { billsCount: 0, revenueCents: 0 },
+      DELIVERY: { billsCount: 0, revenueCents: 0 },
+    };
+    for (const r of orderTypeRows) {
+      if (byOrderType[r.orderType]) {
+        byOrderType[r.orderType] = {
+          billsCount: Number(r.billsCount || 0),
+          revenueCents: Number(r.revenueCents || 0),
+        };
+      }
+    }
+
+    const staffRows = db
+      .prepare(
+        `SELECT COALESCE(o.staff_id, 'counter') as staffId,
+                COALESCE(su.name, 'Counter / Unassigned') as staffName,
+                COALESCE(su.role, 'COUNTER') as staffRole,
+                COUNT(DISTINCT o.id) as billsCount,
+                COALESCE(SUM(oi_sum.qty), 0) as dishesCount,
+                COALESCE(SUM(o.total_cents), 0) as revenueCents
+         FROM orders o
+         LEFT JOIN staff_users su ON su.id = o.staff_id
+         LEFT JOIN (
+           SELECT order_id, SUM(quantity) as qty
+           FROM order_items
+           GROUP BY order_id
+         ) oi_sum ON oi_sum.order_id = o.id
+         WHERE o.status = 'PAID' AND COALESCE(o.paid_at, o.created_at) BETWEEN ? AND ?
+         GROUP BY COALESCE(o.staff_id, 'counter'), COALESCE(su.name, 'Counter / Unassigned'), COALESCE(su.role, 'COUNTER')
+         ORDER BY billsCount DESC, revenueCents DESC`
+      )
+      .all(startIso, endIso) as Array<{
+      staffId: string;
+      staffName: string;
+      staffRole: StaffRole | 'COUNTER';
+      billsCount: number;
+      dishesCount: number;
+      revenueCents: number;
+    }>;
+
+    const staffPerformance: StaffPerformanceSummary[] = staffRows.map((r) => {
+      const bills = Number(r.billsCount || 0);
+      const rev = Number(r.revenueCents || 0);
+      return {
+        staffId: r.staffId,
+        staffName: r.staffName,
+        staffRole: r.staffRole,
+        billsCount: bills,
+        dishesCount: Number(r.dishesCount || 0),
+        revenueCents: rev,
+        avgBillCents: bills > 0 ? Math.round(rev / bills) : 0,
+      };
+    });
+    const topStaff = staffPerformance[0] || null;
+
+    const stockSpendRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(ROUND(sm.qty_delta * i.cost_per_unit_cents)), 0) as total
+         FROM stock_movements sm
+         JOIN ingredients i ON i.id = sm.ingredient_id
+         WHERE sm.movement_type = 'RESTOCK' AND sm.qty_delta > 0 AND sm.created_at BETWEEN ? AND ?`
+      )
+      .get(startIso, endIso) as { total: number };
+    const stockSpendCents = Number(stockSpendRow?.total || 0);
+
+    const payrollSpendRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(net_pay_cents), 0) as total
+         FROM staff_payroll
+         WHERE status = 'PAID' AND COALESCE(paid_at, created_at) BETWEEN ? AND ?`
+      )
+      .get(startIso, endIso) as { total: number };
+    const payrollSpendCents = Number(payrollSpendRow?.total || 0);
+
+    const expenseRows = db
+      .prepare(
+        `SELECT id, title, category, amount_cents, payment_method, notes, expense_date, created_by, created_at
+         FROM daily_expenses
+         WHERE expense_date BETWEEN ? AND ?
+         ORDER BY expense_date DESC, created_at DESC`
+      )
+      .all(fromDate, toDate) as Array<{
+      id: string;
+      title: string;
+      category: string;
+      amount_cents: number;
+      payment_method: PaymentMethod;
+      notes: string;
+      expense_date: string;
+      created_by: string;
+      created_at: string;
+    }>;
+
+    const expenses: DailyExpenseRecord[] = expenseRows.map((e) => ({
+      id: e.id,
+      title: e.title,
+      category: e.category,
+      amountCents: e.amount_cents,
+      paymentMethod: e.payment_method,
+      notes: e.notes,
+      expenseDate: e.expense_date,
+      createdBy: e.created_by,
+      createdAt: e.created_at,
+    }));
+    const loggedExpensesCents = expenses.reduce((sum, e) => sum + e.amountCents, 0);
+    const totalSpendCents = stockSpendCents + payrollSpendCents + loggedExpensesCents;
+    const netProfitCents = stats.net - totalSpendCents;
+
+    // Day-by-day income & spend trend
+    const dailyIncomeRows = db
+      .prepare(
+        `SELECT substr(COALESCE(o.paid_at, o.created_at), 1, 10) as day,
+                COUNT(DISTINCT o.id) as billsCount,
+                COALESCE(SUM(oi_sum.qty), 0) as dishesCount,
+                COALESCE(SUM(o.total_cents), 0) as incomeCents
+         FROM orders o
+         LEFT JOIN (
+           SELECT order_id, SUM(quantity) as qty
+           FROM order_items
+           GROUP BY order_id
+         ) oi_sum ON oi_sum.order_id = o.id
+         WHERE o.status = 'PAID' AND COALESCE(o.paid_at, o.created_at) BETWEEN ? AND ?
+         GROUP BY day`
+      )
+      .all(startIso, endIso) as Array<{ day: string; billsCount: number; dishesCount: number; incomeCents: number }>;
+
+    const dailySpendMap = new Map<string, number>();
+    for (const e of expenses) {
+      dailySpendMap.set(e.expenseDate, (dailySpendMap.get(e.expenseDate) || 0) + e.amountCents);
+    }
+    const dailyStockRows = db
+      .prepare(
+        `SELECT substr(sm.created_at, 1, 10) as day,
+                COALESCE(SUM(ROUND(sm.qty_delta * i.cost_per_unit_cents)), 0) as total
+         FROM stock_movements sm
+         JOIN ingredients i ON i.id = sm.ingredient_id
+         WHERE sm.movement_type = 'RESTOCK' AND sm.qty_delta > 0 AND sm.created_at BETWEEN ? AND ?
+         GROUP BY day`
+      )
+      .all(startIso, endIso) as Array<{ day: string; total: number }>;
+    for (const r of dailyStockRows) {
+      dailySpendMap.set(r.day, (dailySpendMap.get(r.day) || 0) + Number(r.total || 0));
+    }
+    const dailyPayrollRows = db
+      .prepare(
+        `SELECT substr(COALESCE(paid_at, created_at), 1, 10) as day,
+                COALESCE(SUM(net_pay_cents), 0) as total
+         FROM staff_payroll
+         WHERE status = 'PAID' AND COALESCE(paid_at, created_at) BETWEEN ? AND ?
+         GROUP BY day`
+      )
+      .all(startIso, endIso) as Array<{ day: string; total: number }>;
+    for (const r of dailyPayrollRows) {
+      dailySpendMap.set(r.day, (dailySpendMap.get(r.day) || 0) + Number(r.total || 0));
+    }
+
+    const dailyIncomeMap = new Map(dailyIncomeRows.map((r) => [r.day, r]));
+    const allDays = Array.from(new Set([...dailyIncomeMap.keys(), ...dailySpendMap.keys()])).sort().reverse();
+    const dailyTrend: DailyTrendPoint[] = allDays.map((day) => {
+      const inc = dailyIncomeMap.get(day);
+      const incomeCents = Number(inc?.incomeCents || 0);
+      const spendCents = dailySpendMap.get(day) || 0;
+      return {
+        date: day,
+        billsCount: Number(inc?.billsCount || 0),
+        dishesCount: Number(inc?.dishesCount || 0),
+        incomeCents,
+        spendCents,
+        netCents: incomeCents - spendCents,
+      };
+    });
 
     const report: DailyReport = {
       date: toYmd(now),
@@ -1191,15 +1393,80 @@ export function createPosRouter(db: DatabaseSync): Router {
       rangeLabel,
       paidBillsCount: stats.paidCount,
       openOrdersCount: openRow.openCount,
+      totalDishesSold,
       grossSalesCents: stats.gross,
       taxCollectedCents: stats.tax,
       discountGivenCents: stats.discount,
       netRevenueCents: stats.net,
+      stockSpendCents,
+      payrollSpendCents,
+      loggedExpensesCents,
+      totalSpendCents,
+      netProfitCents,
       byPaymentMethod,
+      byOrderType,
+      topSellingDish,
       topItems,
+      dishSales,
+      topStaff,
+      staffPerformance,
+      expenses,
+      dailyTrend,
     };
 
     res.json({ report });
+  });
+
+  router.post('/reports/expenses', (req: AuthenticatedRequest, res) => {
+    const { title, category, amountCents, paymentMethod, notes, expenseDate } = req.body as {
+      title?: string;
+      category?: string;
+      amountCents?: number;
+      paymentMethod?: PaymentMethod;
+      notes?: string;
+      expenseDate?: string;
+    };
+    if (!title?.trim() || typeof amountCents !== 'number' || !Number.isFinite(amountCents) || amountCents < 0) {
+      res.status(400).json({ error: 'Valid expense title and non-negative amountCents are required' });
+      return;
+    }
+    const id = `exp_${crypto.randomUUID().slice(0, 10)}`;
+    const now = new Date().toISOString();
+    const cleanDate = expenseDate?.trim() || now.slice(0, 10);
+    const cleanMethod: PaymentMethod =
+      paymentMethod === 'UPI' || paymentMethod === 'CARD' || paymentMethod === 'ONLINE' ? paymentMethod : 'CASH';
+    const cleanCategory = (category || 'General').trim();
+    const cleanNotes = (notes || '').trim();
+    const createdBy = req.user?.name || 'Staff';
+    const roundedCents = Math.round(amountCents);
+
+    db.prepare(
+      `INSERT INTO daily_expenses (id, title, category, amount_cents, payment_method, notes, expense_date, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, title.trim(), cleanCategory, roundedCents, cleanMethod, cleanNotes, cleanDate, createdBy, now);
+
+    const expense: DailyExpenseRecord = {
+      id,
+      title: title.trim(),
+      category: cleanCategory,
+      amountCents: roundedCents,
+      paymentMethod: cleanMethod,
+      notes: cleanNotes,
+      expenseDate: cleanDate,
+      createdBy,
+      createdAt: now,
+    };
+    res.status(201).json({ expense });
+  });
+
+  router.delete('/reports/expenses/:id', (req, res) => {
+    const id = String(req.params.id);
+    const result = db.prepare('DELETE FROM daily_expenses WHERE id = ?').run(id);
+    if (result.changes === 0) {
+      res.status(404).json({ error: 'Expense not found' });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   return router;

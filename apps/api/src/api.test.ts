@@ -107,8 +107,25 @@ describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
 
     const { report } = await client.getDailyReport();
     assert.equal(report.paidBillsCount, 1);
+    assert.equal(report.totalDishesSold, 2);
+    assert.ok(report.topSellingDish);
+    assert.equal(report.dishSales.length, 2);
+    assert.ok(report.topStaff);
+    assert.equal(report.topStaff?.staffId, auth.user.id);
     assert.equal(report.byPaymentMethod.UPI, upi);
     assert.equal(report.byPaymentMethod.ONLINE, online);
+
+    const { expense } = await client.createExpense({
+      title: 'Gas Cylinder',
+      category: 'Gas & Fuel',
+      amountCents: 95000,
+      paymentMethod: 'CASH',
+    });
+    const { report: reportWithExp } = await client.getDailyReport();
+    assert.equal(reportWithExp.loggedExpensesCents, 95000);
+    assert.equal(reportWithExp.totalSpendCents >= 95000, true);
+    assert.equal(reportWithExp.netProfitCents, reportWithExp.netRevenueCents - reportWithExp.totalSpendCents);
+    await client.deleteExpense(expense.id);
 
     // Waiter role must be blocked from Admin operations (403)
     await assert.rejects(() =>

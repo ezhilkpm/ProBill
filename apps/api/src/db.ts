@@ -275,6 +275,18 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
       is_active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS daily_expenses (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'General',
+      amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
+      payment_method TEXT NOT NULL DEFAULT 'CASH',
+      notes TEXT NOT NULL DEFAULT '',
+      expense_date TEXT NOT NULL,
+      created_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
   `);
 
   // Safe migrations for existing DBs
