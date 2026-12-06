@@ -127,6 +127,10 @@ describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
     assert.equal(reportWithExp.netProfitCents, reportWithExp.netRevenueCents - reportWithExp.totalSpendCents);
     await client.deleteExpense(expense.id);
 
+    const auditRes = await client.getAuditBills();
+    assert.equal(auditRes.bills.length, 1);
+    assert.equal(auditRes.bills[0].items.length, 2);
+
     // Waiter role must be blocked from Admin operations (403)
     await assert.rejects(() =>
       client.createStaff({

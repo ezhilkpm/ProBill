@@ -1105,10 +1105,10 @@ export function createPosRouter(db: DatabaseSync): Router {
     res.json(result);
   });
 
-  router.get('/reports/daily', (req, res) => {
-    const range = typeof req.query.range === 'string' ? req.query.range : 'today';
-    const customFrom = typeof req.query.from === 'string' ? req.query.from : '';
-    const customTo = typeof req.query.to === 'string' ? req.query.to : '';
+  function resolveReportDateRange(query: Record<string, unknown>) {
+    const range = typeof query.range === 'string' ? query.range : 'today';
+    const customFrom = typeof query.from === 'string' ? query.from : '';
+    const customTo = typeof query.to === 'string' ? query.to : '';
 
     const now = new Date();
     const toYmd = (d: Date) => d.toISOString().slice(0, 10);
@@ -1142,8 +1142,41 @@ export function createPosRouter(db: DatabaseSync): Router {
       rangeLabel = 'Last 6 Months';
     }
 
-    const startIso = `${fromDate}T00:00:00.000Z`;
-    const endIso = `${toDate}T23:59:59.999Z`;
+    return {
+      now,
+      toYmd,
+      fromDate,
+      toDate,
+      rangeLabel,
+      startIso: `${fromDate}T00:00:00.000Z`,
+      endIso: `${toDate}T23:59:59.999Z`,
+    };
+  }
+
+  router.get('/reports/audit-bills', (req, res) => {
+    const { fromDate, toDate, rangeLabel, startIso, endIso } = resolveReportDateRange(
+      req.query as Record<string, unknown>
+    );
+    const idRows = db
+      .prepare(
+        `SELECT id FROM orders
+         WHERE status IN ('PAID', 'CANCELLED')
+           AND COALESCE(paid_at, created_at) BETWEEN ? AND ?
+         ORDER BY COALESCE(paid_at, created_at) DESC`
+      )
+      .all(startIso, endIso) as Array<{ id: string }>;
+
+    const bills = idRows
+      .map((r) => hydrateOrder(db, r.id))
+      .filter((o): o is RestaurantOrder => Boolean(o));
+
+    res.json({ fromDate, toDate, rangeLabel, bills });
+  });
+
+  router.get('/reports/daily', (req, res) => {
+    const { now, toYmd, fromDate, toDate, rangeLabel, startIso, endIso } = resolveReportDateRange(
+      req.query as Record<string, unknown>
+    );
 
     const stats = db
       .prepare(

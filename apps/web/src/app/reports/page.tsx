@@ -1,10 +1,31 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { formatCurrency, type DailyReport, type PaymentMethod } from '@amazon-model/shared';
+import { formatCurrency, type DailyReport, type PaymentMethod, type RestaurantOrder } from '@amazon-model/shared';
 import { usePosStore } from '@/lib/store';
 
 type RangeKey = 'today' | '7d' | '30d' | '3m' | '6m' | 'custom';
+
+function csvCell(v: unknown): string {
+  const s = String(v ?? '');
+  if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+function downloadCsv(filename: string, rows: Array<Array<unknown>>) {
+  const csv = '\uFEFF' + rows.map((row) => row.map(csvCell).join(',')).join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
 
 const EXPENSE_CATEGORIES = [
   'Groceries & Vegetables',
@@ -23,6 +44,7 @@ export default function ReportsPage() {
   const [fromDate, setFromDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [toDate, setToDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [report, setReport] = useState<DailyReport | null>(null);
+  const [auditBills, setAuditBills] = useState<RestaurantOrder[]>([]);
   const [error, setError] = useState('');
 
   // New daily expense form state
@@ -36,15 +58,161 @@ export default function ReportsPage() {
 
   const loadReport = useCallback(async () => {
     setError('');
+    const queryParams = range === 'custom' ? { range: 'custom', from: fromDate, to: toDate } : { range };
     try {
-      const res = await api.getDailyReport(
-        range === 'custom' ? { range: 'custom', from: fromDate, to: toDate } : { range }
-      );
-      setReport(res.report);
+      const [repRes, auditRes] = await Promise.allSettled([
+        api.getDailyReport(queryParams),
+        api.getAuditBills(queryParams),
+      ]);
+      if (repRes.status === 'fulfilled') {
+        setReport(repRes.value.report);
+      } else {
+        throw repRes.reason;
+      }
+      if (auditRes.status === 'fulfilled') {
+        setAuditBills(auditRes.value.bills ?? []);
+      } else {
+        setAuditBills([]);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load report');
     }
   }, [api, range, fromDate, toDate]);
+
+  const handleExportBillsCsv = () => {
+    if (!report) return;
+    const rows: Array<Array<unknown>> = [
+      ['BistroPOS Auditor Bill Register', report.rangeLabel, `${report.fromDate} to ${report.toDate}`],
+      [
+        'Summary',
+        `Paid Bills: ${report.paidBillsCount ?? 0}`,
+        `Total Dishes: ${report.totalDishesSold ?? 0}`,
+        `Net Income: ${(Number(report.netRevenueCents ?? 0) / 100).toFixed(2)}`,
+        `GST Tax: ${(Number(report.taxCollectedCents ?? 0) / 100).toFixed(2)}`,
+        `Discounts: ${(Number(report.discountGivenCents ?? 0) / 100).toFixed(2)}`,
+        `Total Spend: ${(Number(report.totalSpendCents ?? 0) / 100).toFixed(2)}`,
+        `Net Balance: ${(Number(report.netProfitCents ?? 0) / 100).toFixed(2)}`,
+      ],
+      [],
+      [
+        'Bill No',
+        'Token',
+        'Date & Time',
+        'Order Type',
+        'Table',
+        'Status',
+        'Staff',
+        'Customer Name',
+        'Customer Phone',
+        'Customer GSTIN',
+        'Menu Items (Qty x Dish @ Price)',
+        'Subtotal (INR)',
+        'GST Tax (INR)',
+        'Service Charge (INR)',
+        'Packaging (INR)',
+        'Discount (INR)',
+        'Coupon Code',
+        'Grand Total (INR)',
+        'Payment Modes & References',
+        'Cancel Reason',
+      ],
+    ];
+
+    for (const bill of auditBills) {
+      const menuSummary = (bill.items ?? [])
+        .map(
+          (i) =>
+            `${i.quantity}x ${i.itemName} @ ${(i.unitPriceCents / 100).toFixed(2)}${i.notes ? ` [${i.notes}]` : ''}`
+        )
+        .join('; ');
+      const paySummary = (bill.payments ?? [])
+        .map((p) => `${p.method}: ${(p.amountCents / 100).toFixed(2)} (${p.reference})`)
+        .join('; ');
+      rows.push([
+        bill.billNumber,
+        bill.tokenNumber || '',
+        new Date(bill.paidAt || bill.createdAt).toLocaleString('en-IN'),
+        bill.orderType,
+        bill.tableNumber || '',
+        bill.status,
+        bill.staffName || 'Counter',
+        bill.customerName || '',
+        bill.customerPhone || '',
+        bill.customerGstin || '',
+        menuSummary,
+        (bill.subtotalCents / 100).toFixed(2),
+        (bill.taxCents / 100).toFixed(2),
+        (bill.serviceChargeCents / 100).toFixed(2),
+        (bill.packagingChargeCents / 100).toFixed(2),
+        (bill.discountCents / 100).toFixed(2),
+        bill.couponCode || '',
+        (bill.totalCents / 100).toFixed(2),
+        paySummary,
+        bill.cancelReason || '',
+      ]);
+    }
+
+    if ((report.expenses ?? []).length > 0) {
+      rows.push([]);
+      rows.push(['Daily Logged Expenses', 'Date', 'Title', 'Category', 'Payment Mode', 'Amount (INR)', 'By', 'Notes']);
+      for (const exp of report.expenses ?? []) {
+        rows.push([
+          'EXPENSE',
+          exp.expenseDate,
+          exp.title,
+          exp.category,
+          exp.paymentMethod,
+          (exp.amountCents / 100).toFixed(2),
+          exp.createdBy,
+          exp.notes || '',
+        ]);
+      }
+    }
+
+    downloadCsv(`BistroPOS-Audit-Bills_${report.fromDate}_to_${report.toDate}.csv`, rows);
+  };
+
+  const handleExportItemizedCsv = () => {
+    if (!report) return;
+    const rows: Array<Array<unknown>> = [
+      [
+        'Bill No',
+        'Date & Time',
+        'Order Type',
+        'Table',
+        'Status',
+        'Staff',
+        'Dish Name',
+        'Quantity',
+        'Unit Price (INR)',
+        'Tax Rate (%)',
+        'Line Total (INR)',
+        'Notes',
+        'Payment Modes',
+      ],
+    ];
+    for (const bill of auditBills) {
+      const payModes = (bill.payments ?? []).map((p) => p.method).join('+');
+      for (const item of bill.items ?? []) {
+        rows.push([
+          bill.billNumber,
+          new Date(bill.paidAt || bill.createdAt).toLocaleString('en-IN'),
+          bill.orderType,
+          bill.tableNumber || '',
+          bill.status,
+          bill.staffName || 'Counter',
+          item.itemName,
+          item.quantity,
+          (item.unitPriceCents / 100).toFixed(2),
+          (item.taxRateBps / 100).toFixed(2),
+          ((item.unitPriceCents * item.quantity) / 100).toFixed(2),
+          item.notes || '',
+          payModes,
+        ]);
+      }
+    }
+    downloadCsv(`BistroPOS-Audit-Itemized-Menu_${report.fromDate}_to_${report.toDate}.csv`, rows);
+  };
 
   useEffect(() => {
     void loadReport();
@@ -109,9 +277,37 @@ export default function ReportsPage() {
             </div>
           )}
         </div>
-        <button onClick={() => void loadReport()} className="btn btn-secondary">
-          🔄 Refresh
-        </button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={handleExportBillsCsv}
+            className="btn btn-primary"
+            disabled={!report}
+            title="Download full bill-by-bill register with menu items for auditors (Excel/CSV)"
+          >
+            📥 Export Bills + Menu (CSV)
+          </button>
+          <button
+            type="button"
+            onClick={handleExportItemizedCsv}
+            className="btn btn-secondary"
+            disabled={!report}
+            title="Download itemized dish-by-dish rows for GST & pivot-table audit"
+          >
+            📥 Itemized Dishes (CSV)
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="btn btn-secondary"
+            disabled={!report}
+          >
+            🖨️ Print / Save PDF
+          </button>
+          <button onClick={() => void loadReport()} className="btn btn-secondary">
+            🔄 Refresh
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -563,6 +759,98 @@ export default function ReportsPage() {
                               }}
                             >
                               {formatCurrency(d.netCents)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Full Bill-by-Bill Auditor Register with Menu Items */}
+              <div className="card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                  <h2 style={{ margin: 0, fontSize: 18 }}>
+                    📚 Full Bill-by-Bill Audit Register ({auditBills.length} bills)
+                  </h2>
+                  <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                    Includes menu items, GST, discounts, payment references &amp; cancelled bills for auditors
+                  </div>
+                </div>
+                {auditBills.length === 0 ? (
+                  <div style={{ color: 'var(--amz-muted)', fontSize: 13 }}>
+                    No settled or cancelled bills found in this date range.
+                  </div>
+                ) : (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                      <thead>
+                        <tr style={{ textAlign: 'left', borderBottom: '1px solid #e5e7eb' }}>
+                          <th style={{ padding: '6px 4px' }}>Bill / Time</th>
+                          <th style={{ padding: '6px 4px' }}>Type / Staff</th>
+                          <th style={{ padding: '6px 4px' }}>Menu Items</th>
+                          <th style={{ padding: '6px 4px', textAlign: 'right' }}>Subtotal</th>
+                          <th style={{ padding: '6px 4px', textAlign: 'right' }}>GST</th>
+                          <th style={{ padding: '6px 4px', textAlign: 'right' }}>Disc.</th>
+                          <th style={{ padding: '6px 4px', textAlign: 'right' }}>Total</th>
+                          <th style={{ padding: '6px 4px' }}>Payment / Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {auditBills.map((bill) => (
+                          <tr key={bill.id} style={{ borderBottom: '1px solid #f3f4f6', verticalAlign: 'top' }}>
+                            <td style={{ padding: '6px 4px', whiteSpace: 'nowrap' }}>
+                              <div style={{ fontWeight: 700 }}>{bill.billNumber}</div>
+                              <div style={{ fontSize: 11, color: 'var(--amz-muted)' }}>
+                                {new Date(bill.paidAt || bill.createdAt).toLocaleString('en-IN')}
+                              </div>
+                            </td>
+                            <td style={{ padding: '6px 4px' }}>
+                              <div>
+                                {bill.orderType}
+                                {bill.tableNumber ? ` (${bill.tableNumber})` : bill.tokenNumber ? ` (${bill.tokenNumber})` : ''}
+                              </div>
+                              <div style={{ fontSize: 11, color: 'var(--amz-muted)' }}>
+                                {bill.staffName || 'Counter'}
+                              </div>
+                            </td>
+                            <td style={{ padding: '6px 4px', minWidth: 220 }}>
+                              {(bill.items ?? []).map((i) => (
+                                <div key={i.id}>
+                                  {i.quantity}× {i.itemName} ({formatCurrency(i.unitPriceCents * i.quantity)})
+                                </div>
+                              ))}
+                            </td>
+                            <td style={{ padding: '6px 4px', textAlign: 'right' }}>
+                              {formatCurrency(bill.subtotalCents)}
+                            </td>
+                            <td style={{ padding: '6px 4px', textAlign: 'right' }}>
+                              {formatCurrency(bill.taxCents)}
+                            </td>
+                            <td style={{ padding: '6px 4px', textAlign: 'right' }}>
+                              {bill.discountCents > 0 ? `-${formatCurrency(bill.discountCents)}` : '₹0.00'}
+                            </td>
+                            <td style={{ padding: '6px 4px', textAlign: 'right', fontWeight: 700 }}>
+                              {formatCurrency(bill.totalCents)}
+                            </td>
+                            <td style={{ padding: '6px 4px' }}>
+                              <span
+                                style={{
+                                  fontWeight: 700,
+                                  color: bill.status === 'PAID' ? '#047857' : '#b91c1c',
+                                }}
+                              >
+                                {bill.status}
+                              </span>
+                              {(bill.payments ?? []).map((p) => (
+                                <div key={p.id} style={{ fontSize: 11, color: 'var(--amz-muted)' }}>
+                                  {p.method}: {formatCurrency(p.amountCents)}
+                                </div>
+                              ))}
+                              {bill.cancelReason ? (
+                                <div style={{ fontSize: 11, color: '#b91c1c' }}>{bill.cancelReason}</div>
+                              ) : null}
                             </td>
                           </tr>
                         ))}

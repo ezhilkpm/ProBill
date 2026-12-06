@@ -643,6 +643,21 @@ export class RestaurantApiClient {
     return this.request<{ report: DailyReport }>(`/reports/daily${query ? `?${query}` : ''}`);
   }
 
+  getAuditBills(params?: {
+    range?: string;
+    from?: string;
+    to?: string;
+  }): Promise<{ fromDate: string; toDate: string; rangeLabel: string; bills: RestaurantOrder[] }> {
+    const qs = new URLSearchParams();
+    if (params?.range) qs.set('range', params.range);
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    const query = qs.toString();
+    return this.request<{ fromDate: string; toDate: string; rangeLabel: string; bills: RestaurantOrder[] }>(
+      `/reports/audit-bills${query ? `?${query}` : ''}`
+    );
+  }
+
   createExpense(input: {
     title: string;
     category: string;
