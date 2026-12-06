@@ -66,13 +66,16 @@ export default function ReportsPage() {
         const auditRes = await api.getAuditBills(queryParams);
         return auditRes.bills ?? [];
       } catch {
-        // Fallback to /orders when API is still rolling out /reports/audit-bills
-        const { orders } = await api.getOrders();
+        // Fallback to /orders?status=PAID & CANCELLED (no LIMIT 50) when API is still rolling out /reports/audit-bills
+        const [paidRes, cancelRes] = await Promise.all([
+          api.getOrders('PAID'),
+          api.getOrders('CANCELLED'),
+        ]);
+        const orders = [...(paidRes.orders ?? []), ...(cancelRes.orders ?? [])];
         const f = fallbackFrom || fromDate;
         const t = fallbackTo || toDate;
-        return (orders ?? [])
+        return orders
           .filter((o) => {
-            if (o.status !== 'PAID' && o.status !== 'CANCELLED') return false;
             const ymd = (o.paidAt || o.createdAt).slice(0, 10);
             return ymd >= f && ymd <= t;
           })
@@ -380,17 +383,89 @@ export default function ReportsPage() {
         <div className="card">Loading report...</div>
       ) : (
         (() => {
-          const dishSales = report.dishSales ?? [];
-          const staffPerformance = report.staffPerformance ?? [];
-          const expenses = report.expenses ?? [];
-          const dailyTrend = report.dailyTrend ?? [];
-          const byPay = report.byPaymentMethod ?? { UPI: 0, CASH: 0, CARD: 0, ONLINE: 0 };
-          const byType = report.byOrderType ?? {
+          const paidBills = auditBills.filter((b) => b.status === 'PAID');
+          const derivedDishMap = new Map<string, { itemName: string; quantity: number; revenueCents: number }>();
+          const derivedStaffMap = new Map<
+            string,
+            { staffId: string; staffName: string; staffRole: string; billsCount: number; dishesCount: number; revenueCents: number }
+          >();
+          const derivedType = {
             DINE_IN: { billsCount: 0, revenueCents: 0 },
             TAKEAWAY: { billsCount: 0, revenueCents: 0 },
             DELIVERY: { billsCount: 0, revenueCents: 0 },
           };
-          const netProfitCents = report.netProfitCents ?? report.netRevenueCents - (report.totalSpendCents ?? 0);
+          const derivedDayMap = new Map<string, { billsCount: number; dishesCount: number; incomeCents: number }>();
+
+          for (const b of paidBills) {
+            if (derivedType[b.orderType]) {
+              derivedType[b.orderType].billsCount += 1;
+              derivedType[b.orderType].revenueCents += b.totalCents;
+            }
+            const day = (b.paidAt || b.createdAt).slice(0, 10);
+            const dayEntry = derivedDayMap.get(day) || { billsCount: 0, dishesCount: 0, incomeCents: 0 };
+            dayEntry.billsCount += 1;
+            dayEntry.incomeCents += b.totalCents;
+
+            let billDishes = 0;
+            for (const i of b.items ?? []) {
+              billDishes += i.quantity;
+              const prev = derivedDishMap.get(i.itemName) || { itemName: i.itemName, quantity: 0, revenueCents: 0 };
+              prev.quantity += i.quantity;
+              prev.revenueCents += i.unitPriceCents * i.quantity;
+              derivedDishMap.set(i.itemName, prev);
+            }
+            dayEntry.dishesCount += billDishes;
+            derivedDayMap.set(day, dayEntry);
+
+            const sid = b.staffId || 'counter';
+            const sEntry = derivedStaffMap.get(sid) || {
+              staffId: sid,
+              staffName: b.staffName || 'Counter / Unassigned',
+              staffRole: b.staffId ? 'STAFF' : 'COUNTER',
+              billsCount: 0,
+              dishesCount: 0,
+              revenueCents: 0,
+            };
+            sEntry.billsCount += 1;
+            sEntry.dishesCount += billDishes;
+            sEntry.revenueCents += b.totalCents;
+            derivedStaffMap.set(sid, sEntry);
+          }
+
+          const derivedTotalDishes = Array.from(derivedDishMap.values()).reduce((s, d) => s + d.quantity, 0);
+          const derivedDishSales = Array.from(derivedDishMap.values())
+            .sort((a, b) => b.quantity - a.quantity || b.revenueCents - a.revenueCents)
+            .map((d) => ({
+              ...d,
+              sharePercent: derivedTotalDishes > 0 ? Math.round((d.quantity / derivedTotalDishes) * 1000) / 10 : 0,
+            }));
+          const derivedStaff = Array.from(derivedStaffMap.values())
+            .sort((a, b) => b.billsCount - a.billsCount || b.revenueCents - a.revenueCents)
+            .map((s) => ({
+              ...s,
+              avgBillCents: s.billsCount > 0 ? Math.round(s.revenueCents / s.billsCount) : 0,
+            }));
+          const derivedTrend = Array.from(derivedDayMap.entries())
+            .sort((a, b) => b[0].localeCompare(a[0]))
+            .map(([date, v]) => ({
+              date,
+              billsCount: v.billsCount,
+              dishesCount: v.dishesCount,
+              incomeCents: v.incomeCents,
+              spendCents: 0,
+              netCents: v.incomeCents,
+            }));
+
+          const dishSales = report.dishSales ?? derivedDishSales;
+          const totalDishesSold = report.totalDishesSold ?? derivedTotalDishes;
+          const topSellingDish = report.topSellingDish ?? dishSales[0] ?? null;
+          const staffPerformance = report.staffPerformance ?? derivedStaff;
+          const topStaff = report.topStaff ?? staffPerformance[0] ?? null;
+          const expenses = report.expenses ?? [];
+          const dailyTrend = report.dailyTrend ?? derivedTrend;
+          const byPay = report.byPaymentMethod ?? { UPI: 0, CASH: 0, CARD: 0, ONLINE: 0 };
+          const byType = report.byOrderType ?? derivedType;
+          const netProfitCents = report.netProfitCents ?? (report.netRevenueCents ?? 0) - (report.totalSpendCents ?? 0);
           return (
             <>
               {/* Top KPI Summary */}
@@ -435,10 +510,10 @@ export default function ReportsPage() {
 
                 <div className="card">
                   <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>Total Dishes Sold</div>
-                  <div style={{ fontSize: 28, fontWeight: 800 }}>{report.totalDishesSold ?? 0}</div>
+                  <div style={{ fontSize: 28, fontWeight: 800 }}>{totalDishesSold}</div>
                   <div style={{ fontSize: 12, color: 'var(--amz-muted)', marginTop: 4 }}>
-                    {report.topSellingDish
-                      ? `🏆 Most Sold: ${report.topSellingDish.itemName} (${report.topSellingDish.quantity}×)`
+                    {topSellingDish
+                      ? `🏆 Most Sold: ${topSellingDish.itemName} (${topSellingDish.quantity}×)`
                       : 'No dishes sold yet'}
                   </div>
                 </div>
@@ -446,11 +521,11 @@ export default function ReportsPage() {
                 <div className="card">
                   <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>Hardest Working Staff</div>
                   <div style={{ fontSize: 22, fontWeight: 800, marginTop: 2 }}>
-                    {report.topStaff ? `⭐ ${report.topStaff.staffName}` : '—'}
+                    {topStaff ? `⭐ ${topStaff.staffName}` : '—'}
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--amz-muted)', marginTop: 4 }}>
-                    {report.topStaff
-                      ? `${report.topStaff.billsCount} bills · ${report.topStaff.dishesCount} dishes · ${formatCurrency(report.topStaff.revenueCents)}`
+                    {topStaff
+                      ? `${topStaff.billsCount} bills · ${topStaff.dishesCount} dishes · ${formatCurrency(topStaff.revenueCents)}`
                       : 'No settled staff orders'}
                   </div>
                 </div>
@@ -533,7 +608,7 @@ export default function ReportsPage() {
                 <div className="card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
                     <h2 style={{ margin: 0, fontSize: 18 }}>
-                      🍛 Dish Sales Breakdown ({report.totalDishesSold ?? 0} sold)
+                      🍛 Dish Sales Breakdown ({totalDishesSold} sold)
                     </h2>
                   </div>
                   {dishSales.length === 0 ? (
