@@ -144,7 +144,7 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
             }
 
             if (initializedRef.current && prevOrdStatus && prevOrdStatus !== ord.status) {
-              if (ord.status === 'BILLED' || ord.status === 'PAID') {
+              if (ord.status === 'BILLED') {
                 latestAlert = {
                   message: `🔔 ${label} moved to ${ord.status}`,
                   kind: ord.status,
