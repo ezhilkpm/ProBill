@@ -220,11 +220,29 @@ export interface KitchenStation {
   sortOrder: number;
 }
 
+export interface PrinterProfile {
+  id: string;
+  name: string;
+  mode: PrinterMode;
+  ip: string;
+  port: number;
+  osPrinterName: string;
+  paperWidthMm: 80 | 58;
+  autoCut: boolean;
+  cashDrawer: boolean;
+  assignedRoles: string[];
+  assignedUserIds: string[];
+  isDefault: boolean;
+  isActive: boolean;
+  createdAt: string;
+}
+
 export interface AdminConfig {
   paymentOptions: PaymentOption[];
   coupons: Coupon[];
   billSettings: BillSettings;
   kitchens: KitchenStation[];
+  printers?: PrinterProfile[];
 }
 
 export interface Payment {

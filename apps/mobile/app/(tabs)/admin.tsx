@@ -27,6 +27,7 @@ import {
   type MenuCategory,
   type MenuItem,
   type PrinterMode,
+  type PrinterProfile,
   type StaffActivityLog,
   type StaffEfficiencyMetric,
   type StaffPayrollRecord,
@@ -84,6 +85,14 @@ export default function MobileAdminScreen() {
   const [printerAutoCut, setPrinterAutoCut] = useState(true);
   const [printerCashDrawer, setPrinterCashDrawer] = useState(false);
   const [printerPaperMm, setPrinterPaperMm] = useState<80 | 58>(80);
+  const [printerProfiles, setPrinterProfiles] = useState<PrinterProfile[]>([]);
+  const [prtName, setPrtName] = useState('');
+  const [prtMode, setPrtMode] = useState<PrinterMode>('RAW_TCP');
+  const [prtIp, setPrtIp] = useState('');
+  const [prtPort, setPrtPort] = useState('9100');
+  const [prtOsName, setPrtOsName] = useState('');
+  const [prtRoles, setPrtRoles] = useState<string[]>(['CASHIER']);
+  const [prtUsers, setPrtUsers] = useState<string[]>([]);
   const [reportRange, setReportRange] = useState<'today' | '7d' | '30d'>('today');
 
   // Menu state
@@ -178,12 +187,14 @@ export default function MobileAdminScreen() {
         Promise.all([
           api.getSystemBackups().catch(() => null),
           api.getApkBuildStatus().catch(() => null),
-        ]).then(([bkRes, apkRes]) => {
+          api.getPrinterProfiles().catch(() => null),
+        ]).then(([bkRes, apkRes, prtRes]) => {
           if (bkRes) {
             setBackups(bkRes.backups);
             setBackupSettings(bkRes.settings);
           }
           if (apkRes) setApkBuild(apkRes.build);
+          if (prtRes) setPrinterProfiles(prtRes.printers);
         });
       })
       .catch(() => {});
@@ -923,6 +934,7 @@ export default function MobileAdminScreen() {
       )}
 
       {adminTab === 'bill' && (
+        <>
         <View style={styles.card}>
           <Text style={styles.heading}>🖨️ Bill Print Words &amp; Details</Text>
           <Text style={styles.label}>Restaurant Name</Text>
@@ -1077,6 +1089,133 @@ export default function MobileAdminScreen() {
             <Text style={styles.primaryBtnText}>💾 Save Bill Print Settings</Text>
           </Pressable>
         </View>
+
+        <View style={styles.card}>
+          <Text style={styles.heading}>🖨️ Multiple Printers &amp; User Assignment ({printerProfiles.length})</Text>
+          <TextInput style={styles.input} placeholder="Printer Label (e.g. Biller 80mm)" value={prtName} onChangeText={setPrtName} />
+          <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+            {(['RAW_TCP', 'WIFI_TCP', 'OS_SPOOLER', 'OS_BROWSER', 'CLOUD_BRIDGE'] as PrinterMode[]).map((m) => (
+              <Pressable key={m} style={[styles.roleChip, prtMode === m && styles.roleChipActive]} onPress={() => setPrtMode(m)}>
+                <Text style={{ fontWeight: '700', fontSize: 10 }}>{m}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <TextInput style={[styles.input, { flex: 2 }]} placeholder="Printer IP (192.168.1.200)" autoCapitalize="none" value={prtIp} onChangeText={setPrtIp} />
+            <TextInput style={[styles.input, { flex: 1 }]} placeholder="Port" keyboardType="numeric" value={prtPort} onChangeText={setPrtPort} />
+          </View>
+          <TextInput style={styles.input} placeholder="OS Printer Name (optional)" value={prtOsName} onChangeText={setPrtOsName} />
+          <Text style={styles.label}>Assign to Roles:</Text>
+          <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+            {[
+              ['CASHIER', 'Biller'],
+              ['MANAGER', 'Admin'],
+              ['WAITER', 'Waiter'],
+              ['CHEF', 'Kitchen'],
+              ['DELIVERY', 'Delivery'],
+            ].map(([rk, rl]) => {
+              const active = prtRoles.includes(rk);
+              return (
+                <Pressable
+                  key={rk}
+                  style={[styles.roleChip, active && styles.roleChipActive]}
+                  onPress={() =>
+                    setPrtRoles((prev) => (prev.includes(rk) ? prev.filter((r) => r !== rk) : [...prev, rk]))
+                  }
+                >
+                  <Text style={{ fontWeight: '700', fontSize: 11 }}>{active ? '✓ ' : ''}{rl}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={styles.label}>Assign to Specific Users:</Text>
+          <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+            {staffList.map((s) => {
+              const active = prtUsers.includes(s.id);
+              return (
+                <Pressable
+                  key={s.id}
+                  style={[styles.roleChip, active && styles.roleChipActive]}
+                  onPress={() =>
+                    setPrtUsers((prev) => (prev.includes(s.id) ? prev.filter((u) => u !== s.id) : [...prev, s.id]))
+                  }
+                >
+                  <Text style={{ fontWeight: '700', fontSize: 11 }}>{active ? '✓ ' : ''}{s.name}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Pressable
+            style={styles.primaryBtn}
+            onPress={async () => {
+              if (!prtName.trim()) {
+                Alert.alert('Required', 'Enter Printer Label');
+                return;
+              }
+              await api.createPrinterProfile({
+                name: prtName.trim(),
+                mode: prtMode,
+                ip: prtIp.trim(),
+                port: Number(prtPort || 9100),
+                osPrinterName: prtOsName.trim(),
+                paperWidthMm: printerPaperMm,
+                autoCut: true,
+                cashDrawer: prtRoles.includes('CASHIER'),
+                assignedRoles: prtRoles,
+                assignedUserIds: prtUsers,
+                isDefault: printerProfiles.length === 0,
+                isActive: true,
+              });
+              setPrtName('');
+              setPrtIp('');
+              setPrtOsName('');
+              loadAdmin();
+              Alert.alert('Saved', 'Printer installed & assigned!');
+            }}
+          >
+            <Text style={styles.primaryBtnText}>+ Install &amp; Assign Printer</Text>
+          </Pressable>
+          {printerProfiles.map((p) => (
+            <View key={p.id} style={styles.listRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontWeight: '800', fontSize: 13 }}>
+                  🖨️ {p.name} {p.isDefault ? '⭐' : ''}
+                </Text>
+                <Text style={styles.meta}>
+                  {p.mode} · {p.ip ? `${p.ip}:${p.port}` : p.osPrinterName || 'OS Default'}
+                </Text>
+                <Text style={{ fontSize: 11, color: '#007185', fontWeight: '700' }}>
+                  Roles: {p.assignedRoles.join(', ') || 'None'}
+                </Text>
+              </View>
+              <Pressable
+                style={[styles.miniBtn, { backgroundColor: '#ffd814' }]}
+                onPress={async () => {
+                  const r = await api.testPrint({
+                    printerMode: p.mode,
+                    printerIp: p.ip,
+                    printerPort: p.port,
+                    printerName: p.osPrinterName,
+                    paperWidthMm: p.paperWidthMm,
+                  });
+                  Alert.alert('Test Print', r.message);
+                }}
+              >
+                <Text style={styles.miniBtnText}>🧪</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.miniBtn, { backgroundColor: '#fce8e6' }]}
+                onPress={async () => {
+                  await api.deletePrinterProfile(p.id);
+                  loadAdmin();
+                }}
+              >
+                <Text style={[styles.miniBtnText, { color: '#b12704' }]}>🗑️</Text>
+              </Pressable>
+            </View>
+          ))}
+        </View>
+        </>
       )}
 
       {adminTab === 'staff' && (

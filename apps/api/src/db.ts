@@ -250,6 +250,23 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
       error TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS printer_profiles (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      mode TEXT NOT NULL DEFAULT 'OS_BROWSER',
+      ip TEXT NOT NULL DEFAULT '',
+      port INTEGER NOT NULL DEFAULT 9100,
+      os_printer_name TEXT NOT NULL DEFAULT '',
+      paper_width_mm INTEGER NOT NULL DEFAULT 80,
+      auto_cut INTEGER NOT NULL DEFAULT 1,
+      cash_drawer INTEGER NOT NULL DEFAULT 0,
+      assigned_roles_json TEXT NOT NULL DEFAULT '[]',
+      assigned_user_ids_json TEXT NOT NULL DEFAULT '[]',
+      is_default INTEGER NOT NULL DEFAULT 0,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
   `);
 
   // Safe migrations for existing DBs

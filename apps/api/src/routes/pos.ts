@@ -981,9 +981,10 @@ export function createPosRouter(db: DatabaseSync): Router {
     }
   });
 
-  router.post('/orders/:id/print', async (req, res) => {
+  router.post('/orders/:id/print', async (req: AuthenticatedRequest, res) => {
     const orderId = String(req.params.id);
-    const target: 'BILL' | 'KOT' = (req.body as { target?: 'BILL' | 'KOT' })?.target === 'KOT' ? 'KOT' : 'BILL';
+    const body = req.body as { target?: 'BILL' | 'KOT'; printerId?: string };
+    const target: 'BILL' | 'KOT' = body?.target === 'KOT' ? 'KOT' : 'BILL';
     const order = hydrateOrder(db, orderId);
     if (!order) {
       res.status(404).json({ error: 'Order not found' });
@@ -1006,25 +1007,57 @@ export function createPosRouter(db: DatabaseSync): Router {
       printer_paper_width_mm?: number;
     };
 
-    const paperWidthMm: 80 | 58 = bs.printer_paper_width_mm === 58 ? 58 : 80;
-    const text = formatReceiptText(
-      order,
-      {
-        restaurantName: bs.restaurant_name,
-        invoiceTitle: bs.invoice_title,
-        addressLine: bs.address_line,
-        gstin: bs.gstin,
-        phone: bs.phone,
-        footerText: bs.footer_text,
-        paperWidthMm,
-      },
-      target
-    );
-
     let printerMode: PrinterMode = bs.printer_mode || 'OS_BROWSER';
     let printerIp = bs.printer_ip || '';
     let printerPort = bs.printer_port || 9100;
     let printerName = bs.printer_name || '';
+    let autoCut = bs.printer_auto_cut !== 0;
+    let cashDrawer = Boolean(bs.printer_cash_drawer);
+    let paperWidthMm: 80 | 58 = bs.printer_paper_width_mm === 58 ? 58 : 80;
+
+    // Resolve multi-printer profile: explicit printerId -> user ID -> user Role -> default profile
+    const profiles = db
+      .prepare('SELECT * FROM printer_profiles WHERE is_active = 1 ORDER BY is_default DESC, created_at ASC')
+      .all() as Array<{
+      id: string;
+      name: string;
+      mode: PrinterMode;
+      ip: string;
+      port: number;
+      os_printer_name: string;
+      paper_width_mm: number;
+      auto_cut: number;
+      cash_drawer: number;
+      assigned_roles_json: string;
+      assigned_user_ids_json: string;
+      is_default: number;
+    }>;
+
+    const userId = req.user?.sub;
+    const userRole = req.user?.role;
+    const matchedProfile =
+      (body.printerId && profiles.find((p) => p.id === body.printerId)) ||
+      (userId &&
+        profiles.find((p) => {
+          const users = JSON.parse(p.assigned_user_ids_json || '[]') as string[];
+          return users.includes(userId);
+        })) ||
+      (userRole &&
+        profiles.find((p) => {
+          const roles = JSON.parse(p.assigned_roles_json || '[]') as string[];
+          return roles.includes(userRole);
+        })) ||
+      profiles.find((p) => p.is_default === 1);
+
+    if (matchedProfile) {
+      printerMode = matchedProfile.mode;
+      printerIp = matchedProfile.ip || '';
+      printerPort = matchedProfile.port || 9100;
+      printerName = matchedProfile.os_printer_name || '';
+      autoCut = matchedProfile.auto_cut !== 0;
+      cashDrawer = Boolean(matchedProfile.cash_drawer);
+      paperWidthMm = matchedProfile.paper_width_mm === 58 ? 58 : 80;
+    }
 
     if (target === 'KOT' && order.items.length > 0) {
       const stationName = order.items[0].kitchenStation || 'Main Kitchen';
@@ -1039,6 +1072,20 @@ export function createPosRouter(db: DatabaseSync): Router {
       if (kit?.printer_name) printerName = kit.printer_name;
     }
 
+    const text = formatReceiptText(
+      order,
+      {
+        restaurantName: bs.restaurant_name,
+        invoiceTitle: bs.invoice_title,
+        addressLine: bs.address_line,
+        gstin: bs.gstin,
+        phone: bs.phone,
+        footerText: bs.footer_text,
+        paperWidthMm,
+      },
+      target
+    );
+
     const result = await dispatchPrintJob(db, {
       targetType: target,
       orderId,
@@ -1047,8 +1094,8 @@ export function createPosRouter(db: DatabaseSync): Router {
       printerPort,
       printerName,
       text,
-      autoCut: bs.printer_auto_cut !== 0,
-      cashDrawer: Boolean(bs.printer_cash_drawer),
+      autoCut,
+      cashDrawer,
     });
     res.json(result);
   });

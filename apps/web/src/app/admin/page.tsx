@@ -17,6 +17,7 @@ import {
   type MenuItem,
   type PaymentOption,
   type PrinterMode,
+  type PrinterProfile,
   type PrintLanguage,
   type RestaurantOrder,
   type StaffActivityLog,
@@ -95,6 +96,16 @@ export default function AdminPage() {
   const [apkBuild, setApkBuild] = useState<ApkBuildStatus | null>(null);
   const [githubPat, setGithubPat] = useState('');
   const [osPrinters, setOsPrinters] = useState<string[]>([]);
+  const [printerProfiles, setPrinterProfiles] = useState<PrinterProfile[]>([]);
+  const [prtName, setPrtName] = useState('');
+  const [prtMode, setPrtMode] = useState<PrinterMode>('RAW_TCP');
+  const [prtIp, setPrtIp] = useState('');
+  const [prtPort, setPrtPort] = useState('9100');
+  const [prtOsName, setPrtOsName] = useState('');
+  const [prtWidth, setPrtWidth] = useState<80 | 58>(80);
+  const [prtRoles, setPrtRoles] = useState<string[]>(['CASHIER']);
+  const [prtUsers, setPrtUsers] = useState<string[]>([]);
+  const [prtDefault, setPrtDefault] = useState(false);
   const [systemBusy, setSystemBusy] = useState(false);
 
   // New Table form
@@ -182,13 +193,17 @@ export default function AdminPage() {
     Promise.all([
       api.getSystemBackups().catch(() => null),
       api.getApkBuildStatus().catch(() => null),
-    ]).then(([bkRes, apkRes]) => {
+      api.getPrinterProfiles().catch(() => null),
+    ]).then(([bkRes, apkRes, prtRes]) => {
       if (bkRes) {
         setBackups(bkRes.backups);
         setBackupSettings(bkRes.settings);
       }
       if (apkRes) {
         setApkBuild(apkRes.build);
+      }
+      if (prtRes) {
+        setPrinterProfiles(prtRes.printers);
       }
     });
   }, [api, payStaffId, logStaffFilter, newIngId]);
@@ -1869,6 +1884,7 @@ export default function AdminPage() {
       )}
 
       {tab === 'bill' && billForm && (
+        <>
         <form onSubmit={handleSaveBillSettings} className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 680 }}>
           <h2 style={{ margin: 0, fontSize: 18 }}>Bill Print Language, GST %, Words &amp; Details</h2>
 
@@ -2122,6 +2138,223 @@ export default function AdminPage() {
             Save Bill Settings
           </button>
         </form>
+
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 860, marginTop: 14 }}>
+          <h2 style={{ margin: 0, fontSize: 18 }}>🖨️ Multiple Printers &amp; User / Role Assignment ({printerProfiles.length})</h2>
+          <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
+            Install multiple printers (LAN `IP:9100`, Wi-Fi, OS Spooler, Cloud Bridge) and assign each printer to Biller, Admin, Waiter, Kitchen, Delivery, or specific staff users.
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
+            <label style={{ fontSize: 12, fontWeight: 700 }}>
+              Printer Label *
+              <input className="input" placeholder="e.g. Biller Counter 80mm" value={prtName} onChange={(e) => setPrtName(e.target.value)} />
+            </label>
+            <label style={{ fontSize: 12, fontWeight: 700 }}>
+              Mode
+              <select className="input" value={prtMode} onChange={(e) => setPrtMode(e.target.value as PrinterMode)}>
+                <option value="RAW_TCP">Raw TCP (LAN IP:9100)</option>
+                <option value="WIFI_TCP">Wi-Fi (IP:9100)</option>
+                <option value="OS_SPOOLER">OS Installed Printer</option>
+                <option value="OS_BROWSER">Browser / Kiosk Default</option>
+                <option value="CLOUD_BRIDGE">Cloud Print Bridge</option>
+              </select>
+            </label>
+            <label style={{ fontSize: 12, fontWeight: 700 }}>
+              Printer IP
+              <input className="input" placeholder="e.g. 192.168.1.200" value={prtIp} onChange={(e) => setPrtIp(e.target.value)} />
+            </label>
+            <label style={{ fontSize: 12, fontWeight: 700 }}>
+              Port
+              <input className="input" type="number" value={prtPort} onChange={(e) => setPrtPort(e.target.value)} />
+            </label>
+            <label style={{ fontSize: 12, fontWeight: 700 }}>
+              OS Printer Name (Spooler)
+              <input className="input" placeholder="e.g. EPSON TM-T82" value={prtOsName} onChange={(e) => setPrtOsName(e.target.value)} />
+            </label>
+            <label style={{ fontSize: 12, fontWeight: 700 }}>
+              Paper Roll
+              <select className="input" value={prtWidth} onChange={(e) => setPrtWidth(Number(e.target.value) === 58 ? 58 : 80)}>
+                <option value={80}>80mm (3-inch)</option>
+                <option value={58}>58mm (2-inch)</option>
+              </select>
+            </label>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <strong style={{ fontSize: 12 }}>Assign to Roles:</strong>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 12 }}>
+              {[
+                ['CASHIER', '🧾 Biller (CASHIER)'],
+                ['MANAGER', '⚙️ Admin (MANAGER)'],
+                ['WAITER', '🍽️ Waiter'],
+                ['CHEF', '👨‍🍳 Kitchen (CHEF)'],
+                ['DELIVERY', '🛍️ Delivery Counter'],
+              ].map(([roleKey, roleLabel]) => {
+                const checked = prtRoles.includes(roleKey);
+                return (
+                  <label key={roleKey} style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 600 }}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) =>
+                        setPrtRoles((prev) =>
+                          e.target.checked ? [...prev, roleKey] : prev.filter((r) => r !== roleKey)
+                        )
+                      }
+                    />
+                    {roleLabel}
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <strong style={{ fontSize: 12 }}>Assign to Specific Users (Optional):</strong>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 12 }}>
+              {staffList.map((s) => {
+                const checked = prtUsers.includes(s.id);
+                return (
+                  <label key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 5, fontWeight: 600 }}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) =>
+                        setPrtUsers((prev) =>
+                          e.target.checked ? [...prev, s.id] : prev.filter((u) => u !== s.id)
+                        )
+                      }
+                    />
+                    {s.name} ({s.role})
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
+              <input type="checkbox" checked={prtDefault} onChange={(e) => setPrtDefault(e.target.checked)} />
+              Set as Default Fallback Printer
+            </label>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={async () => {
+                if (!prtName.trim()) {
+                  notify('Enter a Printer Label');
+                  return;
+                }
+                await api.createPrinterProfile({
+                  name: prtName.trim(),
+                  mode: prtMode,
+                  ip: prtIp.trim(),
+                  port: Number(prtPort || 9100),
+                  osPrinterName: prtOsName.trim(),
+                  paperWidthMm: prtWidth,
+                  autoCut: true,
+                  cashDrawer: prtRoles.includes('CASHIER'),
+                  assignedRoles: prtRoles,
+                  assignedUserIds: prtUsers,
+                  isDefault: prtDefault,
+                  isActive: true,
+                });
+                setPrtName('');
+                setPrtIp('');
+                setPrtOsName('');
+                await loadAll();
+                notify('Printer installed & assigned!');
+              }}
+            >
+              + Install &amp; Assign Printer
+            </button>
+          </div>
+
+          {printerProfiles.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: '1px solid var(--amz-border)', paddingTop: 10 }}>
+              {printerProfiles.map((p) => (
+                <div
+                  key={p.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: p.isDefault ? '2px solid #007185' : '1px solid var(--amz-border)',
+                    background: '#f7fafa',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 220 }}>
+                    <div style={{ fontWeight: 800, fontSize: 13 }}>
+                      🖨️ {p.name} {p.isDefault ? '⭐ DEFAULT' : ''}
+                    </div>
+                    <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                      {p.mode} · {p.ip ? `${p.ip}:${p.port}` : p.osPrinterName || 'OS Default'} · {p.paperWidthMm}mm
+                    </div>
+                    <div style={{ fontSize: 11, color: '#007185', fontWeight: 700 }}>
+                      Roles: {p.assignedRoles.length > 0 ? p.assignedRoles.join(', ') : 'None'}
+                      {p.assignedUserIds.length > 0
+                        ? ` · Users: ${p.assignedUserIds
+                            .map((uid) => staffList.find((s) => s.id === uid)?.name || uid)
+                            .join(', ')}`
+                        : ''}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: 11 }}
+                      onClick={async () => {
+                        const r = await api.testPrint({
+                          printerMode: p.mode,
+                          printerIp: p.ip,
+                          printerPort: p.port,
+                          printerName: p.osPrinterName,
+                          paperWidthMm: p.paperWidthMm,
+                          autoCut: p.autoCut,
+                          cashDrawer: p.cashDrawer,
+                        });
+                        notify(r.message);
+                      }}
+                    >
+                      🧪 Test
+                    </button>
+                    {!p.isDefault && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ fontSize: 11 }}
+                        onClick={async () => {
+                          await api.updatePrinterProfile(p.id, { isDefault: true });
+                          await loadAll();
+                        }}
+                      >
+                        ⭐ Default
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: 11, color: '#b12704' }}
+                      onClick={async () => {
+                        await api.deletePrinterProfile(p.id);
+                        await loadAll();
+                      }}
+                    >
+                      🗑️
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        </>
       )}
 
       {tab === 'staff' && (

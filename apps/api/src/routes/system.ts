@@ -14,6 +14,7 @@ import type {
   DiagnosisCheck,
   DiagnosisReport,
   PrinterMode,
+  PrinterProfile,
 } from '@amazon-model/shared';
 import { dispatchPrintJob, listOsPrinters } from '../printer.js';
 
@@ -1021,6 +1022,124 @@ export function createSystemRouter(db: DatabaseSync): Router {
       cashDrawer: Boolean(body.cashDrawer),
     });
     res.json(result);
+  });
+
+  const hydratePrinter = (r: {
+    id: string;
+    name: string;
+    mode: PrinterMode;
+    ip: string;
+    port: number;
+    os_printer_name: string;
+    paper_width_mm: number;
+    auto_cut: number;
+    cash_drawer: number;
+    assigned_roles_json: string;
+    assigned_user_ids_json: string;
+    is_default: number;
+    is_active: number;
+    created_at: string;
+  }): PrinterProfile => ({
+    id: r.id,
+    name: r.name,
+    mode: r.mode || 'OS_BROWSER',
+    ip: r.ip || '',
+    port: r.port || 9100,
+    osPrinterName: r.os_printer_name || '',
+    paperWidthMm: r.paper_width_mm === 58 ? 58 : 80,
+    autoCut: r.auto_cut !== 0,
+    cashDrawer: Boolean(r.cash_drawer),
+    assignedRoles: JSON.parse(r.assigned_roles_json || '[]') as string[],
+    assignedUserIds: JSON.parse(r.assigned_user_ids_json || '[]') as string[],
+    isDefault: Boolean(r.is_default),
+    isActive: r.is_active !== 0,
+    createdAt: r.created_at,
+  });
+
+  router.get('/printer-profiles', (_req, res) => {
+    const rows = db
+      .prepare('SELECT * FROM printer_profiles ORDER BY is_default DESC, created_at ASC')
+      .all() as Parameters<typeof hydratePrinter>[0][];
+    res.json({ printers: rows.map(hydratePrinter) });
+  });
+
+  router.post('/printer-profiles', (req, res) => {
+    const body = req.body as Partial<PrinterProfile>;
+    if (!body.name?.trim()) {
+      res.status(400).json({ error: 'Printer name is required' });
+      return;
+    }
+    const id = `prt_${crypto.randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+    if (body.isDefault) {
+      db.prepare('UPDATE printer_profiles SET is_default = 0').run();
+    }
+    db.prepare(
+      `INSERT INTO printer_profiles
+       (id, name, mode, ip, port, os_printer_name, paper_width_mm, auto_cut, cash_drawer, assigned_roles_json, assigned_user_ids_json, is_default, is_active, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      id,
+      body.name.trim(),
+      body.mode || 'OS_BROWSER',
+      (body.ip || '').trim(),
+      Math.max(1, Math.round(Number(body.port || 9100))),
+      (body.osPrinterName || '').trim(),
+      body.paperWidthMm === 58 ? 58 : 80,
+      body.autoCut !== false ? 1 : 0,
+      body.cashDrawer ? 1 : 0,
+      JSON.stringify(body.assignedRoles || []),
+      JSON.stringify(body.assignedUserIds || []),
+      body.isDefault ? 1 : 0,
+      body.isActive !== false ? 1 : 0,
+      now
+    );
+    const created = db.prepare('SELECT * FROM printer_profiles WHERE id = ?').get(id) as Parameters<typeof hydratePrinter>[0];
+    res.status(201).json({ printer: hydratePrinter(created) });
+  });
+
+  router.patch('/printer-profiles/:id', (req, res) => {
+    const id = String(req.params.id);
+    const cur = db.prepare('SELECT * FROM printer_profiles WHERE id = ?').get(id) as
+      | Parameters<typeof hydratePrinter>[0]
+      | undefined;
+    if (!cur) {
+      res.status(404).json({ error: 'Printer profile not found' });
+      return;
+    }
+    const body = req.body as Partial<PrinterProfile>;
+    if (body.isDefault) {
+      db.prepare('UPDATE printer_profiles SET is_default = 0').run();
+    }
+    db.prepare(
+      `UPDATE printer_profiles
+       SET name = ?, mode = ?, ip = ?, port = ?, os_printer_name = ?, paper_width_mm = ?,
+           auto_cut = ?, cash_drawer = ?, assigned_roles_json = ?, assigned_user_ids_json = ?,
+           is_default = ?, is_active = ?
+       WHERE id = ?`
+    ).run(
+      body.name?.trim() || cur.name,
+      body.mode || cur.mode,
+      body.ip !== undefined ? body.ip.trim() : cur.ip,
+      body.port !== undefined ? Math.max(1, Math.round(Number(body.port || 9100))) : cur.port,
+      body.osPrinterName !== undefined ? body.osPrinterName.trim() : cur.os_printer_name,
+      body.paperWidthMm !== undefined ? (body.paperWidthMm === 58 ? 58 : 80) : cur.paper_width_mm,
+      body.autoCut !== undefined ? (body.autoCut ? 1 : 0) : cur.auto_cut,
+      body.cashDrawer !== undefined ? (body.cashDrawer ? 1 : 0) : cur.cash_drawer,
+      body.assignedRoles !== undefined ? JSON.stringify(body.assignedRoles) : cur.assigned_roles_json,
+      body.assignedUserIds !== undefined ? JSON.stringify(body.assignedUserIds) : cur.assigned_user_ids_json,
+      body.isDefault !== undefined ? (body.isDefault ? 1 : 0) : cur.is_default,
+      body.isActive !== undefined ? (body.isActive ? 1 : 0) : cur.is_active,
+      id
+    );
+    const updated = db.prepare('SELECT * FROM printer_profiles WHERE id = ?').get(id) as Parameters<typeof hydratePrinter>[0];
+    res.json({ printer: hydratePrinter(updated) });
+  });
+
+  router.delete('/printer-profiles/:id', (req, res) => {
+    const id = String(req.params.id);
+    const resDel = db.prepare('DELETE FROM printer_profiles WHERE id = ?').run(id);
+    res.json({ deleted: resDel.changes > 0 });
   });
 
   return router;

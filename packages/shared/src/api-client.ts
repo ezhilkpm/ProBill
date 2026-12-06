@@ -20,6 +20,7 @@ import type {
   PaymentMethod,
   PaymentOption,
   PrinterMode,
+  PrinterProfile,
   PrintJobRecord,
   RestaurantOrder,
   StaffActivityLog,
@@ -725,13 +726,49 @@ export class RestaurantApiClient {
 
   printOrderNetwork(
     orderId: string,
-    target: 'BILL' | 'KOT' = 'BILL'
+    target: 'BILL' | 'KOT' = 'BILL',
+    printerId?: string
   ): Promise<{ ok: boolean; mode: string; message: string; jobId?: string }> {
     return this.request<{ ok: boolean; mode: string; message: string; jobId?: string }>(
       `/orders/${encodeURIComponent(orderId)}/print`,
       {
         method: 'POST',
-        body: JSON.stringify({ target }),
+        body: JSON.stringify({ target, printerId }),
+      }
+    );
+  }
+
+  getPrinterProfiles(): Promise<{ printers: PrinterProfile[] }> {
+    return this.request<{ printers: PrinterProfile[] }>('/admin/system/printer-profiles');
+  }
+
+  createPrinterProfile(
+    input: Omit<PrinterProfile, 'id' | 'createdAt'>
+  ): Promise<{ printer: PrinterProfile }> {
+    return this.request<{ printer: PrinterProfile }>('/admin/system/printer-profiles', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  updatePrinterProfile(
+    id: string,
+    input: Partial<PrinterProfile>
+  ): Promise<{ printer: PrinterProfile }> {
+    return this.request<{ printer: PrinterProfile }>(
+      `/admin/system/printer-profiles/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      }
+    );
+  }
+
+  deletePrinterProfile(id: string): Promise<{ deleted: boolean }> {
+    return this.request<{ deleted: boolean }>(
+      `/admin/system/printer-profiles/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
       }
     );
   }
