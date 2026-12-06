@@ -76,6 +76,7 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
   const orderStatusMapRef = useRef<Map<string, string>>(new Map());
   const itemStatusMapRef = useRef<Map<string, string>>(new Map());
   const upiAlertMapRef = useRef<Map<string, string>>(new Map());
+  const seenReadyPopupIdsRef = useRef<Set<string>>(new Set());
   const alertTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const api = useMemo(
@@ -122,15 +123,16 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
           let latestReadyPopup: ReadyPopup | null = null;
 
           for (const ord of res.orders) {
-            // Waiters only receive alerts/notifications for their own assigned tables/orders
-            if (user.role === 'WAITER' && ord.staffId !== user.id) {
+            if (ord.status === 'PAID' || ord.status === 'CANCELLED') continue;
+            // Waiters only receive alerts/notifications for their own assigned (or unassigned) tables/orders
+            if (user.role === 'WAITER' && ord.staffId && ord.staffId !== user.id) {
               continue;
             }
             nextOrderMap.set(ord.id, ord.status);
             const label = ord.tableNumber || ord.tokenNumber || ord.billNumber;
             const prevOrdStatus = orderStatusMapRef.current.get(ord.id);
 
-            if (ord.upiAlertAt && ord.status !== 'PAID' && ord.status !== 'CANCELLED') {
+            if (ord.upiAlertAt) {
               nextUpiAlertMap.set(ord.id, ord.upiAlertAt);
               const prevUpi = upiAlertMapRef.current.get(ord.id);
               if (initializedRef.current && prevUpi !== ord.upiAlertAt) {
@@ -153,6 +155,27 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
             for (const item of ord.items) {
               nextItemMap.set(item.id, item.kotSent ? item.kotStatus : 'UNSENT');
               const prevItemStatus = itemStatusMapRef.current.get(item.id);
+
+              if (
+                user.role === 'WAITER' &&
+                item.kotSent &&
+                item.kotStatus === 'READY' &&
+                !seenReadyPopupIdsRef.current.has(item.id)
+              ) {
+                seenReadyPopupIdsRef.current.add(item.id);
+                latestReadyPopup = {
+                  orderId: ord.id,
+                  itemId: item.id,
+                  tableLabel: label,
+                  itemName: item.itemName,
+                  quantity: item.quantity,
+                };
+                latestAlert = {
+                  message: `🔔 ${label}: ${item.quantity}× ${item.itemName} is READY!`,
+                  kind: 'READY',
+                };
+              }
+
               if (initializedRef.current) {
                 if (item.kotSent && item.kotStatus === 'NEW' && (!prevItemStatus || prevItemStatus === 'UNSENT')) {
                   if (user.role !== 'WAITER') {
@@ -167,15 +190,6 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
                       message: `🔔 ${label}: ${item.itemName} is READY!`,
                       kind: 'READY',
                     };
-                    if (user.role === 'WAITER' && ord.staffId === user.id) {
-                      latestReadyPopup = {
-                        orderId: ord.id,
-                        itemId: item.id,
-                        tableLabel: label,
-                        itemName: item.itemName,
-                        quantity: item.quantity,
-                      };
-                    }
                   } else if (item.kotStatus === 'PREPARING' || item.kotStatus === 'SERVED') {
                     latestAlert = {
                       message: `🔔 ${label}: ${item.itemName} → ${item.kotStatus}`,

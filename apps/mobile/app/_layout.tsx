@@ -29,7 +29,14 @@ function ReadyPopupModal() {
   if (!readyPopup || user?.role !== 'WAITER') return null;
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={dismissReadyPopup}>
+    <Modal
+      visible
+      transparent
+      statusBarTranslucent
+      presentationStyle="overFullScreen"
+      animationType="fade"
+      onRequestClose={dismissReadyPopup}
+    >
       <View style={styles.readyBackdrop}>
         <View style={styles.readyCard}>
           <Text style={styles.readyBadge}>🔔 READY TO SERVE</Text>
