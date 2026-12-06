@@ -1,9 +1,17 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword } from './auth.js';
 
 export function initDatabase(dbPath: string = 'restaurant-billing.db'): DatabaseSync {
+  if (dbPath !== ':memory:') {
+    fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
+  }
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA foreign_keys = ON;');
+  if (dbPath !== ':memory:') {
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;');
+  }
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS staff_users (
@@ -338,10 +346,14 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
 
   seedDatabase(db);
 
-  // One-time replacement of legacy demo menu with Classic Hotel New Menu
-  const hasLegacyMenu = db
-    .prepare("SELECT id FROM menu_items WHERE name IN ('Paneer Tikka Platter', 'Warm Gulab Jamun with Ice Cream') LIMIT 1")
-    .get() as { id: string } | undefined;
+  // One-time replacement of legacy demo menu with Classic Hotel New Menu (only if no orders exist yet)
+  const orderCount = (db.prepare('SELECT COUNT(*) as count FROM orders').get() as { count: number }).count;
+  const hasLegacyMenu =
+    orderCount === 0
+      ? (db
+          .prepare("SELECT id FROM menu_items WHERE name IN ('Paneer Tikka Platter', 'Warm Gulab Jamun with Ice Cream') LIMIT 1")
+          .get() as { id: string } | undefined)
+      : undefined;
   if (hasLegacyMenu) {
     db.exec('DELETE FROM menu_item_ingredients; DELETE FROM daily_make_plan; DELETE FROM menu_items; DELETE FROM menu_categories;');
     const insertCat = db.prepare('INSERT INTO menu_categories (id, name, slug, sort_order) VALUES (?, ?, ?, ?)');

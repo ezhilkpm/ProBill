@@ -45,8 +45,13 @@ function getWorkspaceRoot(): string {
 }
 
 function getBackupDir(): string {
-  const root = getWorkspaceRoot();
-  const preferred = path.join(root, 'backups');
+  const envDir = process.env.BACKUP_DIR?.trim();
+  const dbPath = process.env.DB_PATH?.trim();
+  const preferred =
+    envDir ||
+    (dbPath && dbPath !== ':memory:'
+      ? path.join(path.dirname(path.resolve(dbPath)), 'backups')
+      : path.join(getWorkspaceRoot(), 'backups'));
   try {
     fs.mkdirSync(preferred, { recursive: true });
     return preferred;
