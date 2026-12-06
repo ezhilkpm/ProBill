@@ -56,31 +56,53 @@ export default function ReportsPage() {
   const [expNotes, setExpNotes] = useState('');
   const [savingExp, setSavingExp] = useState(false);
 
+  const fetchAuditBills = useCallback(
+    async (
+      queryParams: { range?: string; from?: string; to?: string },
+      fallbackFrom?: string,
+      fallbackTo?: string
+    ): Promise<RestaurantOrder[]> => {
+      try {
+        const auditRes = await api.getAuditBills(queryParams);
+        return auditRes.bills ?? [];
+      } catch {
+        // Fallback to /orders when API is still rolling out /reports/audit-bills
+        const { orders } = await api.getOrders();
+        const f = fallbackFrom || fromDate;
+        const t = fallbackTo || toDate;
+        return (orders ?? [])
+          .filter((o) => {
+            if (o.status !== 'PAID' && o.status !== 'CANCELLED') return false;
+            const ymd = (o.paidAt || o.createdAt).slice(0, 10);
+            return ymd >= f && ymd <= t;
+          })
+          .sort((a, b) => (b.paidAt || b.createdAt).localeCompare(a.paidAt || a.createdAt));
+      }
+    },
+    [api, fromDate, toDate]
+  );
+
   const loadReport = useCallback(async () => {
     setError('');
     const queryParams = range === 'custom' ? { range: 'custom', from: fromDate, to: toDate } : { range };
     try {
-      const [repRes, auditRes] = await Promise.allSettled([
-        api.getDailyReport(queryParams),
-        api.getAuditBills(queryParams),
-      ]);
-      if (repRes.status === 'fulfilled') {
-        setReport(repRes.value.report);
-      } else {
-        throw repRes.reason;
-      }
-      if (auditRes.status === 'fulfilled') {
-        setAuditBills(auditRes.value.bills ?? []);
-      } else {
-        setAuditBills([]);
-      }
+      const repRes = await api.getDailyReport(queryParams);
+      setReport(repRes.report);
+      const bills = await fetchAuditBills(queryParams, repRes.report.fromDate, repRes.report.toDate);
+      setAuditBills(bills);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load report');
     }
-  }, [api, range, fromDate, toDate]);
+  }, [api, range, fromDate, toDate, fetchAuditBills]);
 
-  const handleExportBillsCsv = () => {
+  const handleExportBillsCsv = async () => {
     if (!report) return;
+    let billsToExport = auditBills;
+    if (billsToExport.length === 0 && (report.paidBillsCount ?? 0) > 0) {
+      const queryParams = range === 'custom' ? { range: 'custom', from: fromDate, to: toDate } : { range };
+      billsToExport = await fetchAuditBills(queryParams, report.fromDate, report.toDate);
+      setAuditBills(billsToExport);
+    }
     const rows: Array<Array<unknown>> = [
       ['BistroPOS Auditor Bill Register', report.rangeLabel, `${report.fromDate} to ${report.toDate}`],
       [
@@ -118,7 +140,7 @@ export default function ReportsPage() {
       ],
     ];
 
-    for (const bill of auditBills) {
+    for (const bill of billsToExport) {
       const menuSummary = (bill.items ?? [])
         .map(
           (i) =>
@@ -172,8 +194,14 @@ export default function ReportsPage() {
     downloadCsv(`BistroPOS-Audit-Bills_${report.fromDate}_to_${report.toDate}.csv`, rows);
   };
 
-  const handleExportItemizedCsv = () => {
+  const handleExportItemizedCsv = async () => {
     if (!report) return;
+    let billsToExport = auditBills;
+    if (billsToExport.length === 0 && (report.paidBillsCount ?? 0) > 0) {
+      const queryParams = range === 'custom' ? { range: 'custom', from: fromDate, to: toDate } : { range };
+      billsToExport = await fetchAuditBills(queryParams, report.fromDate, report.toDate);
+      setAuditBills(billsToExport);
+    }
     const rows: Array<Array<unknown>> = [
       [
         'Bill No',
@@ -191,7 +219,7 @@ export default function ReportsPage() {
         'Payment Modes',
       ],
     ];
-    for (const bill of auditBills) {
+    for (const bill of billsToExport) {
       const payModes = (bill.payments ?? []).map((p) => p.method).join('+');
       for (const item of bill.items ?? []) {
         rows.push([
@@ -280,7 +308,7 @@ export default function ReportsPage() {
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button
             type="button"
-            onClick={handleExportBillsCsv}
+            onClick={() => void handleExportBillsCsv()}
             className="btn btn-primary"
             disabled={!report}
             title="Download full bill-by-bill register with menu items for auditors (Excel/CSV)"
@@ -289,7 +317,7 @@ export default function ReportsPage() {
           </button>
           <button
             type="button"
-            onClick={handleExportItemizedCsv}
+            onClick={() => void handleExportItemizedCsv()}
             className="btn btn-secondary"
             disabled={!report}
             title="Download itemized dish-by-dish rows for GST & pivot-table audit"
