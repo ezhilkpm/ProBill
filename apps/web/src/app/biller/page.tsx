@@ -237,8 +237,15 @@ export default function BillerPage() {
         `Payment received in account! Bill ${order.billNumber} closed.`
       );
       await loadOrders();
-      if (typeof window !== 'undefined' && (config?.billSettings.enableBillPrint ?? true)) {
-        setTimeout(() => window.print(), 250);
+      if (config?.billSettings.enableBillPrint ?? true) {
+        const mode = config?.billSettings.printerMode || 'OS_BROWSER';
+        if (mode === 'OS_BROWSER') {
+          if (typeof window !== 'undefined') setTimeout(() => window.print(), 250);
+        } else {
+          void api.printOrderNetwork(order.id, 'BILL').then((r) => {
+            if (!r.ok) setErrorMsg(r.message);
+          });
+        }
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Payment settlement failed');

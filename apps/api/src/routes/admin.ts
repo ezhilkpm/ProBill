@@ -97,6 +97,13 @@ export function createAdminRouter(db: DatabaseSync): Router {
       enable_staff_alert_tone: number;
       enable_staff_vibration: number;
       service_mode: 'WAITER_COLLECT' | 'SERVER_ASSISTANCE';
+      printer_mode?: BillSettings['printerMode'];
+      printer_ip?: string;
+      printer_port?: number;
+      printer_name?: string;
+      printer_auto_cut?: number;
+      printer_cash_drawer?: number;
+      printer_paper_width_mm?: number;
     };
 
     res.json({
@@ -142,14 +149,23 @@ export function createAdminRouter(db: DatabaseSync): Router {
         enableStaffAlertTone: bs.enable_staff_alert_tone !== 0,
         enableStaffVibration: bs.enable_staff_vibration !== 0,
         serviceMode: bs.service_mode || 'WAITER_COLLECT',
+        printerMode: bs.printer_mode || 'OS_BROWSER',
+        printerIp: bs.printer_ip || '',
+        printerPort: bs.printer_port || 9100,
+        printerName: bs.printer_name || '',
+        printerAutoCut: bs.printer_auto_cut !== 0,
+        printerCashDrawer: Boolean(bs.printer_cash_drawer),
+        printerPaperWidthMm: bs.printer_paper_width_mm === 58 ? 58 : 80,
       } satisfies BillSettings,
       kitchens: (
         db
-          .prepare('SELECT id, name, printer_name, prep_target_minutes, is_active, sort_order FROM kitchen_stations ORDER BY sort_order ASC, name ASC')
+          .prepare('SELECT id, name, printer_name, printer_ip, printer_port, prep_target_minutes, is_active, sort_order FROM kitchen_stations ORDER BY sort_order ASC, name ASC')
           .all() as {
           id: string;
           name: string;
           printer_name: string;
+          printer_ip?: string;
+          printer_port?: number;
           prep_target_minutes: number;
           is_active: number;
           sort_order: number;
@@ -159,6 +175,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
           id: k.id,
           name: k.name,
           printerName: k.printer_name || '',
+          printerIp: k.printer_ip || '',
+          printerPort: k.printer_port || 9100,
           prepTargetMinutes: k.prep_target_minutes || 15,
           isActive: Boolean(k.is_active),
           sortOrder: k.sort_order || 0,
@@ -196,6 +214,13 @@ export function createAdminRouter(db: DatabaseSync): Router {
       enable_staff_alert_tone: number;
       enable_staff_vibration: number;
       service_mode: 'WAITER_COLLECT' | 'SERVER_ASSISTANCE';
+      printer_mode?: BillSettings['printerMode'];
+      printer_ip?: string;
+      printer_port?: number;
+      printer_name?: string;
+      printer_auto_cut?: number;
+      printer_cash_drawer?: number;
+      printer_paper_width_mm?: number;
     };
 
     const next: BillSettings = {
@@ -225,6 +250,13 @@ export function createAdminRouter(db: DatabaseSync): Router {
       enableStaffAlertTone: body.enableStaffAlertTone ?? (current.enable_staff_alert_tone !== 0),
       enableStaffVibration: body.enableStaffVibration ?? (current.enable_staff_vibration !== 0),
       serviceMode: body.serviceMode ?? (current.service_mode || 'WAITER_COLLECT'),
+      printerMode: body.printerMode ?? (current.printer_mode || 'OS_BROWSER'),
+      printerIp: body.printerIp ?? (current.printer_ip || ''),
+      printerPort: body.printerPort ?? (current.printer_port || 9100),
+      printerName: body.printerName ?? (current.printer_name || ''),
+      printerAutoCut: body.printerAutoCut ?? (current.printer_auto_cut !== 0),
+      printerCashDrawer: body.printerCashDrawer ?? Boolean(current.printer_cash_drawer),
+      printerPaperWidthMm: body.printerPaperWidthMm ?? (current.printer_paper_width_mm === 58 ? 58 : 80),
     };
 
     db.prepare(
@@ -236,7 +268,9 @@ export function createAdminRouter(db: DatabaseSync): Router {
            upi_vpa = ?, upi_merchant_name = ?, upi_require_ref = ?,
            card_terminal_mode = ?, card_require_ref = ?,
            phone = ?, map_location = ?, web_logo_url = ?, app_logo_url = ?, background_logo_url = ?, setup_completed = ?,
-           enable_staff_alert_tone = ?, enable_staff_vibration = ?, service_mode = ?
+           enable_staff_alert_tone = ?, enable_staff_vibration = ?, service_mode = ?,
+           printer_mode = ?, printer_ip = ?, printer_port = ?, printer_name = ?,
+           printer_auto_cut = ?, printer_cash_drawer = ?, printer_paper_width_mm = ?
        WHERE id = 'default'`
     ).run(
       next.restaurantName,
@@ -264,7 +298,14 @@ export function createAdminRouter(db: DatabaseSync): Router {
       next.setupCompleted ? 1 : 0,
       next.enableStaffAlertTone ? 1 : 0,
       next.enableStaffVibration ? 1 : 0,
-      next.serviceMode
+      next.serviceMode,
+      next.printerMode || 'OS_BROWSER',
+      (next.printerIp || '').trim(),
+      Math.max(1, Math.round(Number(next.printerPort || 9100))),
+      (next.printerName || '').trim(),
+      next.printerAutoCut !== false ? 1 : 0,
+      next.printerCashDrawer ? 1 : 0,
+      next.printerPaperWidthMm === 58 ? 58 : 80
     );
 
     res.json({ billSettings: next });
@@ -373,9 +414,11 @@ export function createAdminRouter(db: DatabaseSync): Router {
 
   // Kitchens CRUD
   router.post('/kitchens', (req, res) => {
-    const { name, printerName, prepTargetMinutes } = req.body as {
+    const { name, printerName, printerIp, printerPort, prepTargetMinutes } = req.body as {
       name?: string;
       printerName?: string;
+      printerIp?: string;
+      printerPort?: number;
       prepTargetMinutes?: number;
     };
     if (!name?.trim()) {
@@ -391,18 +434,22 @@ export function createAdminRouter(db: DatabaseSync): Router {
     const maxSort = db.prepare('SELECT COALESCE(MAX(sort_order), 0) as m FROM kitchen_stations').get() as { m: number };
     const id = `kit_${crypto.randomUUID().slice(0, 8)}`;
     const printer = (printerName || `KOT-${cleanName.slice(0, 8).toUpperCase().replace(/\s+/g, '')}`).trim();
+    const cleanIp = (printerIp || '').trim();
+    const cleanPort = Math.max(1, Math.round(Number(printerPort || 9100)));
     const targetMin = Math.max(1, Math.round(Number(prepTargetMinutes || 15)));
     const sortOrder = (maxSort.m || 0) + 1;
 
     db.prepare(
-      'INSERT INTO kitchen_stations (id, name, printer_name, prep_target_minutes, is_active, sort_order) VALUES (?, ?, ?, ?, 1, ?)'
-    ).run(id, cleanName, printer, targetMin, sortOrder);
+      'INSERT INTO kitchen_stations (id, name, printer_name, printer_ip, printer_port, prep_target_minutes, is_active, sort_order) VALUES (?, ?, ?, ?, ?, ?, 1, ?)'
+    ).run(id, cleanName, printer, cleanIp, cleanPort, targetMin, sortOrder);
 
     res.status(201).json({
       kitchen: {
         id,
         name: cleanName,
         printerName: printer,
+        printerIp: cleanIp,
+        printerPort: cleanPort,
         prepTargetMinutes: targetMin,
         isActive: true,
         sortOrder,
@@ -413,7 +460,7 @@ export function createAdminRouter(db: DatabaseSync): Router {
   router.patch('/kitchens/:id', (req, res) => {
     const id = String(req.params.id);
     const cur = db.prepare('SELECT * FROM kitchen_stations WHERE id = ?').get(id) as
-      | { id: string; name: string; printer_name: string; prep_target_minutes: number; is_active: number; sort_order: number }
+      | { id: string; name: string; printer_name: string; printer_ip?: string; printer_port?: number; prep_target_minutes: number; is_active: number; sort_order: number }
       | undefined;
     if (!cur) {
       res.status(404).json({ error: 'Kitchen station not found' });
@@ -422,12 +469,14 @@ export function createAdminRouter(db: DatabaseSync): Router {
     const body = req.body as Partial<KitchenStation>;
     const nextName = body.name?.trim() || cur.name;
     const nextPrinter = body.printerName?.trim() ?? cur.printer_name;
+    const nextIp = body.printerIp !== undefined ? body.printerIp.trim() : (cur.printer_ip || '');
+    const nextPort = body.printerPort !== undefined ? Math.max(1, Math.round(Number(body.printerPort))) : (cur.printer_port || 9100);
     const nextTarget = body.prepTargetMinutes !== undefined ? Math.max(1, Math.round(Number(body.prepTargetMinutes))) : cur.prep_target_minutes;
     const nextActive = body.isActive === undefined ? cur.is_active : body.isActive ? 1 : 0;
 
     db.prepare(
-      'UPDATE kitchen_stations SET name = ?, printer_name = ?, prep_target_minutes = ?, is_active = ? WHERE id = ?'
-    ).run(nextName, nextPrinter, nextTarget, nextActive, id);
+      'UPDATE kitchen_stations SET name = ?, printer_name = ?, printer_ip = ?, printer_port = ?, prep_target_minutes = ?, is_active = ? WHERE id = ?'
+    ).run(nextName, nextPrinter, nextIp, nextPort, nextTarget, nextActive, id);
 
     if (nextName !== cur.name) {
       db.prepare('UPDATE menu_items SET kitchen_station = ? WHERE kitchen_station = ?').run(nextName, cur.name);

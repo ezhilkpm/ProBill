@@ -435,6 +435,25 @@ export default function BillScreen() {
               </Text>
             </Pressable>
 
+            {config?.billSettings.printerMode && config.billSettings.printerMode !== 'OS_BROWSER' && (
+              <Pressable
+                style={[styles.actionBtn, styles.pushedGreenBtn]}
+                disabled={busy}
+                onPress={async () => {
+                  try {
+                    const r = await api.printOrderNetwork(activeOrder.id, 'BILL');
+                    Alert.alert(r.ok ? 'Printed' : 'Print Error', r.message);
+                  } catch (err) {
+                    Alert.alert('Print Error', err instanceof Error ? err.message : 'Network print failed');
+                  }
+                }}
+              >
+                <Text style={styles.actionBtnText}>
+                  📡 Network / Wi-Fi Direct Print ({config.billSettings.printerMode})
+                </Text>
+              </Pressable>
+            )}
+
             <View style={{ flexDirection: 'row', gap: 6 }}>
               <TextInput
                 value={custName}

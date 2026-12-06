@@ -13,7 +13,9 @@ import type {
   BackupType,
   DiagnosisCheck,
   DiagnosisReport,
+  PrinterMode,
 } from '@amazon-model/shared';
+import { dispatchPrintJob, listOsPrinters } from '../printer.js';
 
 const GITHUB_REPO = process.env.GITHUB_REPO || 'ezhilkpm/ProBill';
 const APK_RELEASE_URL = `https://github.com/${GITHUB_REPO}/releases/latest/download/bistropos.apk`;
@@ -924,6 +926,101 @@ export function createSystemRouter(db: DatabaseSync): Router {
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to trigger APK build' });
     }
+  });
+
+  router.get('/printers', (_req, res) => {
+    res.json({ printers: listOsPrinters() });
+  });
+
+  router.get('/print-jobs', (_req, res) => {
+    const rows = db
+      .prepare('SELECT * FROM print_jobs ORDER BY created_at DESC LIMIT 30')
+      .all() as Array<{
+      id: string;
+      target_type: 'BILL' | 'KOT';
+      order_id: string;
+      printer_mode: PrinterMode;
+      printer_ip: string;
+      printer_port: number;
+      printer_name: string;
+      payload_text: string;
+      status: 'PENDING' | 'PRINTED' | 'FAILED';
+      error: string;
+      created_at: string;
+    }>;
+    res.json({
+      jobs: rows.map((r) => ({
+        id: r.id,
+        targetType: r.target_type,
+        orderId: r.order_id,
+        printerMode: r.printer_mode,
+        printerIp: r.printer_ip,
+        printerPort: r.printer_port,
+        printerName: r.printer_name,
+        payloadText: r.payload_text,
+        status: r.status,
+        error: r.error,
+        createdAt: r.created_at,
+      })),
+    });
+  });
+
+  router.get('/print-jobs/pending', (_req, res) => {
+    const rows = db
+      .prepare("SELECT * FROM print_jobs WHERE status = 'PENDING' ORDER BY created_at ASC LIMIT 20")
+      .all();
+    res.json({ jobs: rows });
+  });
+
+  router.post('/print-jobs/:id/ack', (req, res) => {
+    const id = String(req.params.id);
+    const { ok, error } = req.body as { ok?: boolean; error?: string };
+    db.prepare('UPDATE print_jobs SET status = ?, error = ? WHERE id = ?').run(
+      ok === false ? 'FAILED' : 'PRINTED',
+      error || '',
+      id
+    );
+    res.json({ ok: true });
+  });
+
+  router.post('/test-print', async (req, res) => {
+    const body = req.body as {
+      printerMode?: PrinterMode;
+      printerIp?: string;
+      printerPort?: number;
+      printerName?: string;
+      paperWidthMm?: 80 | 58;
+      autoCut?: boolean;
+      cashDrawer?: boolean;
+    };
+    const width = body.paperWidthMm === 58 ? 32 : 48;
+    const line = '-'.repeat(width);
+    const text = [
+      '         BISTROPOS PRINTER TEST',
+      line,
+      `Mode   : ${body.printerMode || 'OS_BROWSER'}`,
+      `Target : ${body.printerIp ? `${body.printerIp}:${body.printerPort || 9100}` : body.printerName || 'Default'}`,
+      `Paper  : ${body.paperWidthMm === 58 ? '58mm' : '80mm (3-inch)'}`,
+      `Time   : ${new Date().toLocaleString('en-IN')}`,
+      line,
+      '1x Masala Dosa               Rs.120.00',
+      '2x Filter Coffee             Rs.80.00',
+      line,
+      'TEST OK - PRINTER CONNECTED!',
+    ].join('\n');
+
+    const result = await dispatchPrintJob(db, {
+      targetType: 'BILL',
+      orderId: 'TEST_PRINT',
+      printerMode: body.printerMode || 'OS_BROWSER',
+      printerIp: body.printerIp || '',
+      printerPort: body.printerPort || 9100,
+      printerName: body.printerName || '',
+      text,
+      autoCut: body.autoCut !== false,
+      cashDrawer: Boolean(body.cashDrawer),
+    });
+    res.json(result);
   });
 
   return router;

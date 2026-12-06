@@ -19,6 +19,8 @@ import type {
   OrderType,
   PaymentMethod,
   PaymentOption,
+  PrinterMode,
+  PrintJobRecord,
   RestaurantOrder,
   StaffActivityLog,
   StaffEfficiencyMetric,
@@ -691,6 +693,45 @@ export class RestaurantApiClient {
       {
         method: 'POST',
         body: JSON.stringify({ githubToken }),
+      }
+    );
+  }
+
+  getOsPrinters(): Promise<{ printers: string[] }> {
+    return this.request<{ printers: string[] }>('/admin/system/printers');
+  }
+
+  getPrintJobs(): Promise<{ jobs: PrintJobRecord[] }> {
+    return this.request<{ jobs: PrintJobRecord[] }>('/admin/system/print-jobs');
+  }
+
+  testPrint(input: {
+    printerMode: PrinterMode;
+    printerIp?: string;
+    printerPort?: number;
+    printerName?: string;
+    paperWidthMm?: 80 | 58;
+    autoCut?: boolean;
+    cashDrawer?: boolean;
+  }): Promise<{ ok: boolean; mode: string; message: string; jobId?: string }> {
+    return this.request<{ ok: boolean; mode: string; message: string; jobId?: string }>(
+      '/admin/system/test-print',
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
+  }
+
+  printOrderNetwork(
+    orderId: string,
+    target: 'BILL' | 'KOT' = 'BILL'
+  ): Promise<{ ok: boolean; mode: string; message: string; jobId?: string }> {
+    return this.request<{ ok: boolean; mode: string; message: string; jobId?: string }>(
+      `/orders/${encodeURIComponent(orderId)}/print`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ target }),
       }
     );
   }

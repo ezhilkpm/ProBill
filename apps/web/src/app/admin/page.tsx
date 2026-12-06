@@ -16,6 +16,7 @@ import {
   type MenuCategory,
   type MenuItem,
   type PaymentOption,
+  type PrinterMode,
   type PrintLanguage,
   type RestaurantOrder,
   type StaffActivityLog,
@@ -93,6 +94,7 @@ export default function AdminPage() {
   const [diagReport, setDiagReport] = useState<DiagnosisReport | null>(null);
   const [apkBuild, setApkBuild] = useState<ApkBuildStatus | null>(null);
   const [githubPat, setGithubPat] = useState('');
+  const [osPrinters, setOsPrinters] = useState<string[]>([]);
   const [systemBusy, setSystemBusy] = useState(false);
 
   // New Table form
@@ -1970,6 +1972,150 @@ export default function AdminPage() {
               <input type="checkbox" checked={billForm.enableCustomDiscount} onChange={(e) => setBillForm({ ...billForm, enableCustomDiscount: e.target.checked })} />
               Enable Custom ₹ Discount in Biller
             </label>
+          </div>
+
+          <div style={{ borderTop: '1px solid var(--amz-border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <strong style={{ fontSize: 15 }}>🖨️ Printer Hardware Setup (Direct OS / Raw TCP IP:9100 / Wi-Fi / Cloud Bridge)</strong>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <label style={{ fontSize: 12, fontWeight: 700 }}>
+                Printer Connection Mode
+                <select
+                  className="input"
+                  value={billForm.printerMode || 'OS_BROWSER'}
+                  onChange={(e) => setBillForm({ ...billForm, printerMode: e.target.value as PrinterMode })}
+                >
+                  <option value="OS_BROWSER">Browser / Kiosk Print (USB / OS Default)</option>
+                  <option value="RAW_TCP">Direct Raw TCP (Ethernet LAN IP:9100 ESC/POS)</option>
+                  <option value="WIFI_TCP">Wi-Fi Thermal Printer (Wi-Fi IP:9100 ESC/POS)</option>
+                  <option value="OS_SPOOLER">Direct OS Installed Printer (Windows / CUPS)</option>
+                  <option value="CLOUD_BRIDGE">Cloud Print Bridge (Render → Local Shop PC)</option>
+                </select>
+              </label>
+
+              <label style={{ fontSize: 12, fontWeight: 700 }}>
+                Paper Width
+                <select
+                  className="input"
+                  value={billForm.printerPaperWidthMm || 80}
+                  onChange={(e) =>
+                    setBillForm({ ...billForm, printerPaperWidthMm: Number(e.target.value) === 58 ? 58 : 80 })
+                  }
+                >
+                  <option value={80}>80mm (3-inch Thermal Roll)</option>
+                  <option value={58}>58mm (2-inch Thermal Roll)</option>
+                </select>
+              </label>
+
+              <label style={{ fontSize: 12, fontWeight: 700 }}>
+                Network / Wi-Fi Printer IP
+                <input
+                  className="input"
+                  placeholder="e.g. 192.168.1.200"
+                  value={billForm.printerIp || ''}
+                  onChange={(e) => setBillForm({ ...billForm, printerIp: e.target.value })}
+                />
+              </label>
+
+              <label style={{ fontSize: 12, fontWeight: 700 }}>
+                TCP Port (Default 9100)
+                <input
+                  className="input"
+                  type="number"
+                  value={billForm.printerPort || 9100}
+                  onChange={(e) => setBillForm({ ...billForm, printerPort: Number(e.target.value || 9100) })}
+                />
+              </label>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+              <label style={{ flex: 1, minWidth: 220, fontSize: 12, fontWeight: 700 }}>
+                OS Installed Printer Name (Windows / Ubuntu CUPS)
+                <input
+                  className="input"
+                  placeholder="e.g. EPSON TM-T82 or Bistro80mm"
+                  value={billForm.printerName || ''}
+                  onChange={(e) => setBillForm({ ...billForm, printerName: e.target.value })}
+                />
+              </label>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ fontSize: 12 }}
+                onClick={async () => {
+                  try {
+                    const res = await api.getOsPrinters();
+                    setOsPrinters(res.printers);
+                    notify(res.printers.length > 0 ? `Found ${res.printers.length} OS printer(s)` : 'No local OS printers detected on API host');
+                  } catch {
+                    notify('Could not query OS printers');
+                  }
+                }}
+              >
+                🔍 Detect OS Printers
+              </button>
+            </div>
+
+            {osPrinters.length > 0 && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {osPrinters.map((pn) => (
+                  <button
+                    key={pn}
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{ padding: '3px 9px', fontSize: 11 }}
+                    onClick={() => setBillForm({ ...billForm, printerName: pn })}
+                  >
+                    🖨️ {pn}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={billForm.printerAutoCut !== false}
+                  onChange={(e) => setBillForm({ ...billForm, printerAutoCut: e.target.checked })}
+                />
+                ✂️ Auto-Cut Paper (ESC/POS)
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={Boolean(billForm.printerCashDrawer)}
+                  onChange={(e) => setBillForm({ ...billForm, printerCashDrawer: e.target.checked })}
+                />
+                💵 Open Cash Drawer on Bill
+              </label>
+            </div>
+
+            <div>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ fontSize: 12 }}
+                onClick={async () => {
+                  try {
+                    const r = await api.testPrint({
+                      printerMode: billForm.printerMode || 'OS_BROWSER',
+                      printerIp: billForm.printerIp,
+                      printerPort: billForm.printerPort,
+                      printerName: billForm.printerName,
+                      paperWidthMm: billForm.printerPaperWidthMm || 80,
+                      autoCut: billForm.printerAutoCut !== false,
+                      cashDrawer: Boolean(billForm.printerCashDrawer),
+                    });
+                    notify(r.message);
+                    if (billForm.printerMode === 'OS_BROWSER') window.print();
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : 'Test print failed');
+                  }
+                }}
+              >
+                🧪 Test Print Now
+              </button>
+            </div>
           </div>
 
           <button type="submit" className="btn btn-primary" style={{ width: 'fit-content' }}>

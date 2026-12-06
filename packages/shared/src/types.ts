@@ -157,6 +157,22 @@ export interface Coupon {
 
 export type PrintLanguage = 'en' | 'ta' | 'bilingual';
 
+export type PrinterMode = 'OS_BROWSER' | 'RAW_TCP' | 'WIFI_TCP' | 'OS_SPOOLER' | 'CLOUD_BRIDGE';
+
+export interface PrintJobRecord {
+  id: string;
+  targetType: 'BILL' | 'KOT';
+  orderId: string;
+  printerMode: PrinterMode;
+  printerIp: string;
+  printerPort: number;
+  printerName: string;
+  payloadText: string;
+  status: 'PENDING' | 'PRINTED' | 'FAILED';
+  error: string;
+  createdAt: string;
+}
+
 export interface BillSettings {
   restaurantName: string;
   invoiceTitle: string;
@@ -184,12 +200,21 @@ export interface BillSettings {
   enableStaffAlertTone: boolean;
   enableStaffVibration: boolean;
   serviceMode: 'WAITER_COLLECT' | 'SERVER_ASSISTANCE';
+  printerMode?: PrinterMode;
+  printerIp?: string;
+  printerPort?: number;
+  printerName?: string;
+  printerAutoCut?: boolean;
+  printerCashDrawer?: boolean;
+  printerPaperWidthMm?: 80 | 58;
 }
 
 export interface KitchenStation {
   id: string;
   name: string;
   printerName: string;
+  printerIp?: string;
+  printerPort?: number;
   prepTargetMinutes: number;
   isActive: boolean;
   sortOrder: number;

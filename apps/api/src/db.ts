@@ -236,6 +236,20 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
     );
     INSERT OR IGNORE INTO backup_settings (id, auto_backup_enabled, full_backup_interval_hours, db_backup_interval_hours, retention_count)
     VALUES ('default', 1, 12, 4, 15);
+
+    CREATE TABLE IF NOT EXISTS print_jobs (
+      id TEXT PRIMARY KEY,
+      target_type TEXT NOT NULL,
+      order_id TEXT NOT NULL,
+      printer_mode TEXT NOT NULL,
+      printer_ip TEXT NOT NULL DEFAULT '',
+      printer_port INTEGER NOT NULL DEFAULT 9100,
+      printer_name TEXT NOT NULL DEFAULT '',
+      payload_text TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      error TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
   `);
 
   // Safe migrations for existing DBs
@@ -270,6 +284,15 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
     'ALTER TABLE bill_settings ADD COLUMN enable_staff_alert_tone INTEGER NOT NULL DEFAULT 1;',
     'ALTER TABLE bill_settings ADD COLUMN enable_staff_vibration INTEGER NOT NULL DEFAULT 1;',
     "ALTER TABLE bill_settings ADD COLUMN service_mode TEXT NOT NULL DEFAULT 'WAITER_COLLECT';",
+    "ALTER TABLE bill_settings ADD COLUMN printer_mode TEXT NOT NULL DEFAULT 'OS_BROWSER';",
+    "ALTER TABLE bill_settings ADD COLUMN printer_ip TEXT NOT NULL DEFAULT '';",
+    'ALTER TABLE bill_settings ADD COLUMN printer_port INTEGER NOT NULL DEFAULT 9100;',
+    "ALTER TABLE bill_settings ADD COLUMN printer_name TEXT NOT NULL DEFAULT '';",
+    'ALTER TABLE bill_settings ADD COLUMN printer_auto_cut INTEGER NOT NULL DEFAULT 1;',
+    'ALTER TABLE bill_settings ADD COLUMN printer_cash_drawer INTEGER NOT NULL DEFAULT 0;',
+    'ALTER TABLE bill_settings ADD COLUMN printer_paper_width_mm INTEGER NOT NULL DEFAULT 80;',
+    "ALTER TABLE kitchen_stations ADD COLUMN printer_ip TEXT NOT NULL DEFAULT '';",
+    'ALTER TABLE kitchen_stations ADD COLUMN printer_port INTEGER NOT NULL DEFAULT 9100;',
     "ALTER TABLE staff_users ADD COLUMN pin_code TEXT NOT NULL DEFAULT '1234';",
     "ALTER TABLE staff_users ADD COLUMN pattern_code TEXT NOT NULL DEFAULT '1-2-3-6';",
     "ALTER TABLE menu_items ADD COLUMN name_ta TEXT NOT NULL DEFAULT '';",

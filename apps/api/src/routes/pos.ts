@@ -12,10 +12,12 @@ import type {
   OrderType,
   Payment,
   PaymentMethod,
+  PrinterMode,
   RestaurantOrder,
   TableStatus,
 } from '@amazon-model/shared';
 import { optionalAuth, type AuthenticatedRequest } from '../auth.js';
+import { dispatchPrintJob, formatReceiptText } from '../printer.js';
 
 interface OrderRow {
   id: string;
@@ -977,6 +979,78 @@ export function createPosRouter(db: DatabaseSync): Router {
       db.exec('ROLLBACK');
       res.status(400).json({ error: err instanceof Error ? err.message : 'Settlement failed' });
     }
+  });
+
+  router.post('/orders/:id/print', async (req, res) => {
+    const orderId = String(req.params.id);
+    const target: 'BILL' | 'KOT' = (req.body as { target?: 'BILL' | 'KOT' })?.target === 'KOT' ? 'KOT' : 'BILL';
+    const order = hydrateOrder(db, orderId);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found' });
+      return;
+    }
+
+    const bs = db.prepare('SELECT * FROM bill_settings WHERE id = ?').get('default') as {
+      restaurant_name: string;
+      invoice_title: string;
+      address_line: string;
+      gstin: string;
+      phone: string;
+      footer_text: string;
+      printer_mode?: PrinterMode;
+      printer_ip?: string;
+      printer_port?: number;
+      printer_name?: string;
+      printer_auto_cut?: number;
+      printer_cash_drawer?: number;
+      printer_paper_width_mm?: number;
+    };
+
+    const paperWidthMm: 80 | 58 = bs.printer_paper_width_mm === 58 ? 58 : 80;
+    const text = formatReceiptText(
+      order,
+      {
+        restaurantName: bs.restaurant_name,
+        invoiceTitle: bs.invoice_title,
+        addressLine: bs.address_line,
+        gstin: bs.gstin,
+        phone: bs.phone,
+        footerText: bs.footer_text,
+        paperWidthMm,
+      },
+      target
+    );
+
+    let printerMode: PrinterMode = bs.printer_mode || 'OS_BROWSER';
+    let printerIp = bs.printer_ip || '';
+    let printerPort = bs.printer_port || 9100;
+    let printerName = bs.printer_name || '';
+
+    if (target === 'KOT' && order.items.length > 0) {
+      const stationName = order.items[0].kitchenStation || 'Main Kitchen';
+      const kit = db
+        .prepare('SELECT printer_name, printer_ip, printer_port FROM kitchen_stations WHERE LOWER(name) = LOWER(?)')
+        .get(stationName) as { printer_name?: string; printer_ip?: string; printer_port?: number } | undefined;
+      if (kit?.printer_ip) {
+        printerIp = kit.printer_ip;
+        printerPort = kit.printer_port || 9100;
+        if (printerMode === 'OS_BROWSER') printerMode = 'RAW_TCP';
+      }
+      if (kit?.printer_name) printerName = kit.printer_name;
+    }
+
+    const result = await dispatchPrintJob(db, {
+      targetType: target,
+      orderId,
+      printerMode,
+      printerIp,
+      printerPort,
+      printerName,
+      text,
+      autoCut: bs.printer_auto_cut !== 0,
+      cashDrawer: Boolean(bs.printer_cash_drawer),
+    });
+    res.json(result);
   });
 
   router.get('/reports/daily', (req, res) => {

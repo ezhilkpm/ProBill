@@ -26,6 +26,7 @@ import {
   type DishIngredient,
   type MenuCategory,
   type MenuItem,
+  type PrinterMode,
   type StaffActivityLog,
   type StaffEfficiencyMetric,
   type StaffPayrollRecord,
@@ -76,6 +77,13 @@ export default function MobileAdminScreen() {
   const [serviceChargePct, setServiceChargePct] = useState('0');
   const [packagingRupees, setPackagingRupees] = useState('0');
   const [gstPercent, setGstPercent] = useState('5');
+  const [printerMode, setPrinterMode] = useState<PrinterMode>('OS_BROWSER');
+  const [printerIp, setPrinterIp] = useState('');
+  const [printerPort, setPrinterPort] = useState('9100');
+  const [printerName, setPrinterName] = useState('');
+  const [printerAutoCut, setPrinterAutoCut] = useState(true);
+  const [printerCashDrawer, setPrinterCashDrawer] = useState(false);
+  const [printerPaperMm, setPrinterPaperMm] = useState<80 | 58>(80);
   const [reportRange, setReportRange] = useState<'today' | '7d' | '30d'>('today');
 
   // Menu state
@@ -148,6 +156,13 @@ export default function MobileAdminScreen() {
         setServiceChargePct(String((cfg.billSettings.serviceChargeBps || 0) / 100));
         setPackagingRupees(String((cfg.billSettings.takeawayPackagingCents || 0) / 100));
         setGstPercent(String((cfg.billSettings.defaultTaxRateBps ?? 500) / 100));
+        setPrinterMode(cfg.billSettings.printerMode || 'OS_BROWSER');
+        setPrinterIp(cfg.billSettings.printerIp || '');
+        setPrinterPort(String(cfg.billSettings.printerPort || 9100));
+        setPrinterName(cfg.billSettings.printerName || '');
+        setPrinterAutoCut(cfg.billSettings.printerAutoCut !== false);
+        setPrinterCashDrawer(Boolean(cfg.billSettings.printerCashDrawer));
+        setPrinterPaperMm(cfg.billSettings.printerPaperWidthMm === 58 ? 58 : 80);
         setTables(tRes.tables);
         setMenuItems(mRes.items);
         setCategories(mRes.categories);
@@ -948,6 +963,90 @@ export default function MobileAdminScreen() {
               }
             />
           </View>
+
+          <Text style={[styles.heading, { fontSize: 15, marginTop: 8 }]}>🖨️ Printer Hardware Setup</Text>
+          <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+            {(
+              [
+                ['OS_BROWSER', 'Browser/OS'],
+                ['RAW_TCP', 'Raw TCP :9100'],
+                ['WIFI_TCP', 'Wi-Fi :9100'],
+                ['OS_SPOOLER', 'OS Spooler'],
+                ['CLOUD_BRIDGE', 'Cloud Bridge'],
+              ] as const
+            ).map(([m, lbl]) => (
+              <Pressable
+                key={m}
+                style={[styles.roleChip, printerMode === m && styles.roleChipActive]}
+                onPress={() => setPrinterMode(m)}
+              >
+                <Text style={{ fontWeight: '700', fontSize: 11 }}>{lbl}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <TextInput
+              style={[styles.input, { flex: 2 }]}
+              placeholder="Printer IP (e.g. 192.168.1.200)"
+              autoCapitalize="none"
+              value={printerIp}
+              onChangeText={setPrinterIp}
+            />
+            <TextInput
+              style={[styles.input, { flex: 1 }]}
+              placeholder="Port"
+              keyboardType="numeric"
+              value={printerPort}
+              onChangeText={setPrinterPort}
+            />
+          </View>
+          <TextInput
+            style={styles.input}
+            placeholder="OS Installed Printer Name (for Spooler)"
+            value={printerName}
+            onChangeText={setPrinterName}
+          />
+          <View style={{ flexDirection: 'row', gap: 6 }}>
+            {([80, 58] as const).map((w) => (
+              <Pressable
+                key={w}
+                style={[styles.roleChip, printerPaperMm === w && styles.roleChipActive]}
+                onPress={() => setPrinterPaperMm(w)}
+              >
+                <Text style={{ fontWeight: '700', fontSize: 11 }}>{w}mm Roll</Text>
+              </Pressable>
+            ))}
+          </View>
+          <View style={styles.switchRow}>
+            <Text style={styles.switchLabel}>✂️ Auto-Cut Paper</Text>
+            <Switch value={printerAutoCut} onValueChange={setPrinterAutoCut} />
+          </View>
+          <View style={styles.switchRow}>
+            <Text style={styles.switchLabel}>💵 Open Cash Drawer</Text>
+            <Switch value={printerCashDrawer} onValueChange={setPrinterCashDrawer} />
+          </View>
+          <Pressable
+            style={[styles.secondaryBtn, { alignItems: 'center' }]}
+            onPress={async () => {
+              try {
+                const r = await api.testPrint({
+                  printerMode,
+                  printerIp,
+                  printerPort: Number(printerPort || 9100),
+                  printerName,
+                  paperWidthMm: printerPaperMm,
+                  autoCut: printerAutoCut,
+                  cashDrawer: printerCashDrawer,
+                });
+                Alert.alert(r.ok ? 'Test Print' : 'Print Error', r.message);
+              } catch (err) {
+                Alert.alert('Print Error', err instanceof Error ? err.message : 'Test print failed');
+              }
+            }}
+          >
+            <Text style={{ fontWeight: '800', fontSize: 12 }}>🧪 Test Print Now</Text>
+          </Pressable>
+
           <Pressable
             disabled={busy}
             style={styles.primaryBtn}
@@ -963,8 +1062,15 @@ export default function MobileAdminScreen() {
                   printLanguage: printLang,
                   serviceChargeBps: Math.round(Number(serviceChargePct || 0) * 100),
                   takeawayPackagingCents: Math.round(Number(packagingRupees || 0) * 100),
+                  printerMode,
+                  printerIp: printerIp.trim(),
+                  printerPort: Math.max(1, Number(printerPort || 9100)),
+                  printerName: printerName.trim(),
+                  printerAutoCut,
+                  printerCashDrawer,
+                  printerPaperWidthMm: printerPaperMm,
                 },
-                'Bill print details saved'
+                'Bill & Printer settings saved'
               )
             }
           >
