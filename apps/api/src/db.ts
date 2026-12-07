@@ -287,6 +287,11 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
       created_by TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS bill_counters (
+      counter_key TEXT PRIMARY KEY,
+      last_seq INTEGER NOT NULL DEFAULT 0
+    );
   `);
 
   // Safe migrations for existing DBs

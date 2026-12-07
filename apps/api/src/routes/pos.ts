@@ -163,6 +163,55 @@ function hydrateOrder(db: DatabaseSync, orderId: string): RestaurantOrder | null
   };
 }
 
+function getRestaurantInitials(name?: string | null): string {
+  const words = (name || '')
+    .trim()
+    .split(/\s+/)
+    .map((w) => w.replace(/[^a-zA-Z0-9]/g, ''))
+    .filter(Boolean);
+  if (words.length >= 2) {
+    return words
+      .slice(0, 4)
+      .map((w) => w[0].toUpperCase())
+      .join('');
+  }
+  if (words.length === 1) {
+    return words[0].slice(0, 2).toUpperCase() || 'CR';
+  }
+  return 'CR';
+}
+
+function getBillingDateParts(date = new Date()): {
+  yy: string;
+  mm: string;
+  dd: string;
+  yymmdd: string;
+  isoDate: string;
+} {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: process.env.TZ || 'Asia/Kolkata',
+    year: '2-digit',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value || '00';
+  const yy = get('year');
+  const mm = get('month');
+  const dd = get('day');
+  return { yy, mm, dd, yymmdd: `${yy}${mm}${dd}`, isoDate: `20${yy}-${mm}-${dd}` };
+}
+
+function nextAtomicCounter(db: DatabaseSync, counterKey: string, maxSeq: number): number {
+  const row = db
+    .prepare(
+      `INSERT INTO bill_counters (counter_key, last_seq) VALUES (?, 1)
+       ON CONFLICT(counter_key) DO UPDATE SET last_seq = CASE WHEN last_seq >= ? THEN 1 ELSE last_seq + 1 END
+       RETURNING last_seq`
+    )
+    .get(counterKey, maxSeq) as { last_seq: number };
+  return row.last_seq;
+}
+
 function recalculateOrderTotals(db: DatabaseSync, orderId: string): void {
   const items = db
     .prepare('SELECT unit_price_cents, tax_rate_bps, quantity FROM order_items WHERE order_id = ?')
@@ -413,14 +462,18 @@ export function createPosRouter(db: DatabaseSync): Router {
     }
 
     const id = `ord_${crypto.randomUUID()}`;
-    const countRow = db.prepare('SELECT COUNT(*) as c FROM orders').get() as { c: number };
-    const billNumber = `INV-${String(1001 + countRow.c)}`;
+    const bsRow = db
+      .prepare('SELECT restaurant_name FROM bill_settings WHERE id = ?')
+      .get('default') as { restaurant_name?: string } | undefined;
+    const prefix = getRestaurantInitials(bsRow?.restaurant_name);
+    const { yy, yymmdd, isoDate } = getBillingDateParts();
+    const billSeq = nextAtomicCounter(db, `BILL-${yy}`, 999999);
+    const billNumber = `${prefix}${yymmdd}-${String(billSeq).padStart(6, '0')}`;
+
     let tokenNumber: string | null = null;
     if (type === 'TAKEAWAY') {
-      const tkRow = db
-        .prepare("SELECT COUNT(*) as c FROM orders WHERE order_type = 'TAKEAWAY'")
-        .get() as { c: number };
-      tokenNumber = `TK-${String(tkRow.c + 1).padStart(2, '0')}`;
+      const tkSeq = nextAtomicCounter(db, `TK-${isoDate}`, 9999);
+      tokenNumber = `TK-${String(tkSeq).padStart(4, '0')}`;
     }
     const now = new Date().toISOString();
 

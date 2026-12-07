@@ -45,6 +45,7 @@ describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
     assert.ok(menuItems.every((m) => Boolean(m.imageUrl)));
 
     const { order: opened } = await client.createOrder({ tableId: 'tbl_1', orderType: 'DINE_IN' });
+    assert.match(opened.billNumber, /^[A-Z0-9]{2,4}\d{6}-000001$/);
     await client.addOrderItem(opened.id, { menuItemId: 'mi_1', quantity: 1 });
     await client.fireKot(opened.id);
 
@@ -173,7 +174,8 @@ describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
 
     // Takeaway token -> Push to Biller -> Pay FIRST -> Auto-move to Kitchen -> Ready -> Delivery Counter
     const { order: tk1 } = await client.createOrder({ tableId: null, orderType: 'TAKEAWAY' });
-    assert.equal(tk1.tokenNumber, 'TK-01');
+    assert.equal(tk1.tokenNumber, 'TK-0001');
+    assert.match(tk1.billNumber, /^[A-Z0-9]{2,4}\d{6}-000002$/);
     const { order: tkWithItem } = await client.addOrderItem(tk1.id, { menuItemId: 'mi_1', quantity: 1 });
     const tkItem = tkWithItem.items[0];
     // Cannot send takeaway to Kitchen before payment
