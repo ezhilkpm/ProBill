@@ -44,7 +44,9 @@ export function PosStoreProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<StaffUser | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [readyQueue, setReadyQueue] = useState<ReadyOrderPopup[]>([]);
+  const [pendingReadyGroups, setPendingReadyGroups] = useState<ReadyOrderPopup[]>([]);
   const seenReadyItemIdsRef = useRef<Set<string>>(new Set());
+  const lastRemindAtRef = useRef<number>(0);
   const pathname = usePathname();
   const router = useRouter();
   const apiBase = useMemo(() => resolveWebApiBase(), []);
@@ -104,12 +106,31 @@ export function PosStoreProvider({ children }: { children: React.ReactNode }) {
       try {
         const { orders } = await api.getOrders();
         const newGroups: ReadyOrderPopup[] = [];
+        const allReadyGroups: ReadyOrderPopup[] = [];
+
+        const nowTs = Date.now();
+        if (nowTs - lastRemindAtRef.current >= 30000) {
+          seenReadyItemIdsRef.current.clear();
+          lastRemindAtRef.current = nowTs;
+        }
 
         for (const ord of orders) {
           if (ord.status === 'PAID' || ord.status === 'CANCELLED') continue;
-          const readyItems = ord.items.filter(
-            (i) => i.kotSent && i.kotStatus === 'READY' && !seenReadyItemIdsRef.current.has(i.id)
-          );
+          const allReadyForOrder = ord.items.filter((i) => i.kotSent && i.kotStatus === 'READY');
+          if (allReadyForOrder.length > 0 && (user.role === 'WAITER' || ord.staffId === user.id || pathname === '/')) {
+            allReadyGroups.push({
+              orderId: ord.id,
+              tableLabel: ord.tableNumber || ord.tokenNumber || ord.orderType,
+              billNumber: ord.billNumber,
+              items: allReadyForOrder.map((i) => ({
+                itemId: i.id,
+                itemName: i.itemName,
+                quantity: i.quantity,
+              })),
+            });
+          }
+
+          const readyItems = allReadyForOrder.filter((i) => !seenReadyItemIdsRef.current.has(i.id));
           if (readyItems.length > 0 && (user.role === 'WAITER' || ord.staffId === user.id || pathname === '/')) {
             for (const i of readyItems) {
               seenReadyItemIdsRef.current.add(i.id);
@@ -127,9 +148,14 @@ export function PosStoreProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
+        setPendingReadyGroups(allReadyGroups);
         if (newGroups.length > 0) {
           playPortalTone('delivery');
-          setReadyQueue((prev) => [...prev, ...newGroups]);
+          setReadyQueue((prev) => {
+            const existingOrderIds = new Set(prev.map((g) => g.orderId));
+            const additions = newGroups.filter((g) => !existingOrderIds.has(g.orderId));
+            return additions.length > 0 ? [...prev, ...additions] : prev;
+          });
         }
       } catch {
         // Ignore transient network errors during poll
@@ -178,6 +204,30 @@ export function PosStoreProvider({ children }: { children: React.ReactNode }) {
       ) : (
         <>
           {children}
+          {!currentReady && pendingReadyGroups.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setReadyQueue(pendingReadyGroups)}
+              style={{
+                position: 'fixed',
+                bottom: 18,
+                right: 18,
+                zIndex: 9998,
+                backgroundColor: '#16a34a',
+                color: '#ffffff',
+                border: '2px solid #bbf7d0',
+                borderRadius: 999,
+                padding: '12px 18px',
+                fontWeight: 800,
+                fontSize: 14,
+                cursor: 'pointer',
+                boxShadow: '0 10px 28px rgba(0,0,0,0.28)',
+              }}
+            >
+              🔔 {pendingReadyGroups.reduce((s, g) => s + g.items.length, 0)} Dish(es) Waiting for Pickup (
+              {pendingReadyGroups[0].tableLabel}) — Collect →
+            </button>
+          )}
           {currentReady && (
             <div
               role="dialog"

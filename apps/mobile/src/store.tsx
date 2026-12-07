@@ -30,6 +30,8 @@ interface MobilePosValue {
   statusAlert: StatusAlert | null;
   dismissStatusAlert: () => void;
   readyPopup: ReadyPopup | null;
+  pendingReadyList: ReadyPopup[];
+  openReadyPopup: () => void;
   dismissReadyPopup: () => void;
   markReadyItemServed: (orderId: string, itemId: string) => Promise<void>;
   loginWithCredentials: (email: string, password: string) => Promise<void>;
@@ -70,7 +72,9 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
   const [activeOrder, setActiveOrder] = useState<RestaurantOrder | null>(null);
   const [statusAlert, setStatusAlert] = useState<StatusAlert | null>(null);
   const [readyQueue, setReadyQueue] = useState<ReadyPopup[]>([]);
+  const [pendingReadyList, setPendingReadyList] = useState<ReadyPopup[]>([]);
   const readyPopup = readyQueue[0] ?? null;
+  const lastRemindAtRef = useRef<number>(0);
   const toneEnabledRef = useRef(true);
   const vibrationEnabledRef = useRef(true);
   const initializedRef = useRef(false);
@@ -122,6 +126,14 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
           const nextUpiAlertMap = new Map<string, string>();
           let latestAlert: { message: string; kind: StatusToneKind } | null = null;
           const newlyReadyPopups: ReadyPopup[] = [];
+          const allCurrentReady: ReadyPopup[] = [];
+
+          // Re-remind every 30s if dishes are still sitting uncollected in READY
+          const nowTs = Date.now();
+          if (nowTs - lastRemindAtRef.current >= 30000) {
+            seenReadyPopupIdsRef.current.clear();
+            lastRemindAtRef.current = nowTs;
+          }
 
           for (const ord of res.orders) {
             if (ord.status === 'PAID' || ord.status === 'CANCELLED') continue;
@@ -155,25 +167,28 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
               nextItemMap.set(item.id, item.kotSent ? item.kotStatus : 'UNSENT');
               const prevItemStatus = itemStatusMapRef.current.get(item.id);
 
-              const shouldShowReadyPopup =
-                (user.role === 'WAITER' || ord.staffId === user.id) &&
-                item.kotSent &&
-                item.kotStatus === 'READY' &&
-                !seenReadyPopupIdsRef.current.has(item.id);
-
-              if (shouldShowReadyPopup) {
-                seenReadyPopupIdsRef.current.add(item.id);
-                newlyReadyPopups.push({
+              if (item.kotSent && item.kotStatus === 'READY') {
+                const entry: ReadyPopup = {
                   orderId: ord.id,
                   itemId: item.id,
                   tableLabel: label,
                   itemName: item.itemName,
                   quantity: item.quantity,
-                });
-                latestAlert = {
-                  message: `🔔 ${label}: ${item.quantity}× ${item.itemName} is READY!`,
-                  kind: 'READY',
                 };
+                allCurrentReady.push(entry);
+
+                const shouldShowReadyPopup =
+                  (user.role === 'WAITER' || user.role === 'MANAGER' || ord.staffId === user.id) &&
+                  !seenReadyPopupIdsRef.current.has(item.id);
+
+                if (shouldShowReadyPopup) {
+                  seenReadyPopupIdsRef.current.add(item.id);
+                  newlyReadyPopups.push(entry);
+                  latestAlert = {
+                    message: `🔔 ${label}: ${item.quantity}× ${item.itemName} is READY!`,
+                    kind: 'READY',
+                  };
+                }
               }
 
               if (initializedRef.current && !isAssignedToOtherWaiter) {
@@ -205,6 +220,7 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
           itemStatusMapRef.current = nextItemMap;
           upiAlertMapRef.current = nextUpiAlertMap;
           initializedRef.current = true;
+          setPendingReadyList(allCurrentReady);
 
           if (newlyReadyPopups.length > 0) {
             setReadyQueue((prev) => {
@@ -241,6 +257,10 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
   const dismissStatusAlert = useCallback(() => {
     setStatusAlert(null);
   }, []);
+
+  const openReadyPopup = useCallback(() => {
+    setReadyQueue((prev) => (prev.length > 0 ? prev : pendingReadyList));
+  }, [pendingReadyList]);
 
   const dismissReadyPopup = useCallback(() => {
     setReadyQueue((prev) => prev.slice(1));
@@ -291,6 +311,8 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
         statusAlert,
         dismissStatusAlert,
         readyPopup,
+        pendingReadyList,
+        openReadyPopup,
         dismissReadyPopup,
         markReadyItemServed,
         loginWithCredentials,

@@ -203,11 +203,14 @@ export default function KitchenAndDeliveryScreen() {
                           </Pressable>
                         )}
                         {dish.kotStatus === 'READY' && (
-                          <View style={{ backgroundColor: '#e6f4ea', paddingHorizontal: 8, paddingVertical: 5, borderRadius: 8 }}>
-                            <Text style={{ fontWeight: '800', fontSize: 11, color: '#007600' }}>
-                              {serviceMode === 'SERVER_ASSISTANCE' ? '🛎️ Server Queue' : '🔔 Waiter Pickup'}
+                          <Pressable
+                            style={{ backgroundColor: '#16a34a', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8 }}
+                            onPress={() => advanceDish(order.id, dish.id, 'SERVED')}
+                          >
+                            <Text style={{ fontWeight: '800', fontSize: 11, color: '#ffffff' }}>
+                              {serviceMode === 'SERVER_ASSISTANCE' ? '🛎️ Serve Now' : '🔔 Collect & Serve'}
                             </Text>
-                          </View>
+                          </Pressable>
                         )}
                       </View>
                     );

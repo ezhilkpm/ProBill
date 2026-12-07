@@ -72,6 +72,37 @@ function ReadyPopupModal() {
   );
 }
 
+function ReadyPickupPill() {
+  const { pendingReadyList, readyPopup, openReadyPopup } = useMobileStore();
+  if (readyPopup || pendingReadyList.length === 0) return null;
+  const first = pendingReadyList[0];
+  return (
+    <Pressable
+      onPress={openReadyPopup}
+      style={{
+        position: 'absolute',
+        bottom: 72,
+        left: 16,
+        right: 16,
+        backgroundColor: '#16a34a',
+        borderRadius: 12,
+        paddingVertical: 12,
+        paddingHorizontal: 16,
+        elevation: 8,
+        zIndex: 45,
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+      }}
+    >
+      <Text style={{ color: '#ffffff', fontWeight: '900', fontSize: 13, flex: 1 }}>
+        🔔 {pendingReadyList.length} Dish{pendingReadyList.length > 1 ? 'es' : ''} Waiting for Pickup ({first.tableLabel})
+      </Text>
+      <Text style={{ color: '#dcfce7', fontWeight: '800', fontSize: 12 }}>COLLECT →</Text>
+    </Pressable>
+  );
+}
+
 function AppContent() {
   const { isUnlocked } = useMobileStore();
   const router = useRouter();
@@ -113,6 +144,7 @@ function AppContent() {
         <Stack.Screen name="table/[id]" options={{ title: 'Table Order' }} />
       </Stack>
       <StatusBanner />
+      <ReadyPickupPill />
       <ReadyPopupModal />
     </View>
   );
