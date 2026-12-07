@@ -72,7 +72,7 @@ export function PosStoreProvider({ children }: { children: React.ReactNode }) {
   }, [api]);
 
   useEffect(() => {
-    if (authChecked && !user && pathname !== '/login') {
+    if (authChecked && !user && pathname !== '/login' && pathname !== '/tv') {
       router.replace('/login');
     }
   }, [authChecked, user, pathname, router]);
@@ -171,7 +171,7 @@ export function PosStoreProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <PosStoreContext.Provider value={{ api, apiBase, user, authChecked, login, logout }}>
-      {!authChecked || (!user && pathname !== '/login') ? (
+      {!authChecked || (!user && pathname !== '/login' && pathname !== '/tv') ? (
         <div style={{ padding: 40, textAlign: 'center', fontWeight: 700, color: '#565959' }}>
           Checking BistroPOS session...
         </div>

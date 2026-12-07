@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { BulkAndOcrPanel } from '@/components/BulkAndOcrPanel';
+import { TvAdsManager } from '@/components/TvAdsManager';
+import { StaffIdCardStudio } from '@/components/StaffIdCardStudio';
 import {
   formatCurrency,
   type AdminConfig,
@@ -31,7 +33,7 @@ import {
 import { PrintableReceipt } from '@/components/PrintableReceipt';
 import { usePosStore } from '@/lib/store';
 
-type AdminTab = 'setup' | 'menu' | 'tables' | 'kitchens' | 'payments' | 'coupons' | 'bill' | 'staff' | 'activity' | 'mobile' | 'backup';
+type AdminTab = 'setup' | 'menu' | 'tables' | 'kitchens' | 'payments' | 'coupons' | 'bill' | 'staff' | 'activity' | 'mobile' | 'tv' | 'backup';
 
 function readImageAsDataUrl(file: File, maxDim = 512): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -464,6 +466,7 @@ export default function AdminPage() {
         {tabBtn('coupons', '🏷️ Coupons & Discounts')}
         {tabBtn('bill', '🖨️ Bill Print Words & Details')}
         {tabBtn('staff', '👥 User Database & Payroll')}
+        {tabBtn('tv', '📺 TV Ads & Displays')}
         {tabBtn('activity', '📊 Staff Activity & Efficiency')}
         {tabBtn('mobile', '📱 Mobile App & Export')}
         {tabBtn('backup', '🛡️ Backup & Self-Diagnosis')}
@@ -2361,6 +2364,10 @@ export default function AdminPage() {
 
       {tab === 'staff' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <StaffIdCardStudio
+            staffList={staffList}
+            restaurantName={config?.billSettings?.restaurantName || 'BistroPOS Restaurant'}
+          />
           <BulkAndOcrPanel mode="STAFF" onUploaded={loadAll} />
           <form
             onSubmit={async (e) => {
@@ -2736,6 +2743,8 @@ export default function AdminPage() {
           </div>
         </div>
       )}
+
+      {tab === 'tv' && <TvAdsManager />}
 
       {tab === 'backup' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

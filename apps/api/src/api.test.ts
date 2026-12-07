@@ -273,5 +273,31 @@ describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
       target: 'STOCK',
     });
     assert.ok(Array.isArray(ocrRes.items));
+
+    // TV Display Devices, 2K/4K/8K AI Ads & 10 Staff ID Card Templates
+    const { device: tvDev } = await client.createTvDevice({
+      name: 'Lobby 8K TV',
+      ipAddress: '192.168.1.150',
+      resolution: '8K',
+      slideIntervalSec: 12,
+    });
+    assert.equal(tvDev.resolution, '8K');
+
+    const { ad: aiAd } = await client.generateAiTvAd({
+      prompt: 'Weekend Special Biryani Feast',
+      mediaType: 'VIDEO',
+      resolution: '8K',
+      deviceId: tvDev.id,
+    });
+    assert.equal(aiAd.resolution, '8K');
+    assert.equal(aiAd.mediaType, 'VIDEO');
+
+    const playlist = await client.getTvPlaylist('192.168.1.150');
+    assert.ok(playlist.ads.some((a) => a.id === aiAd.id));
+
+    const { templates: idTpls } = await client.getIdCardTemplates();
+    assert.ok(idTpls.length >= 10);
+    const { templates: updatedTpls } = await client.setDefaultIdCardTemplate(idTpls[1].id);
+    assert.equal(updatedTpls.find((t) => t.id === idTpls[1].id)?.isDefault, true);
   });
 });

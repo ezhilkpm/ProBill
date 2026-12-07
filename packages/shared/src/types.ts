@@ -562,3 +562,41 @@ export interface ApkBuildStatus {
   htmlUrl: string;
   apkUrl: string;
 }
+
+export type TvResolution = '2K' | '4K' | '8K';
+export type TvMediaType = 'IMAGE' | 'VIDEO';
+
+export interface TvDevice {
+  id: string;
+  name: string;
+  ipAddress: string;
+  resolution: TvResolution;
+  slideIntervalSec: number;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface TvAdItem {
+  id: string;
+  title: string;
+  mediaType: TvMediaType;
+  resolution: TvResolution;
+  mediaUrl: string;
+  prompt: string;
+  source: 'UPLOAD' | 'GEMINI_AI';
+  durationSec: number;
+  deviceId: string | null;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface IdCardTemplate {
+  id: string;
+  name: string;
+  bgGradient: string;
+  accentColor: string;
+  textColor: string;
+  badgeLabel: string;
+  layout: 'VERTICAL' | 'HORIZONTAL';
+  isDefault: boolean;
+}

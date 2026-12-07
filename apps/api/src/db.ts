@@ -292,6 +292,41 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
       counter_key TEXT PRIMARY KEY,
       last_seq INTEGER NOT NULL DEFAULT 0
     );
+
+    CREATE TABLE IF NOT EXISTS tv_devices (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      ip_address TEXT NOT NULL,
+      resolution TEXT NOT NULL DEFAULT '4K',
+      slide_interval_sec INTEGER NOT NULL DEFAULT 10,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS tv_ads (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      media_type TEXT NOT NULL DEFAULT 'IMAGE',
+      resolution TEXT NOT NULL DEFAULT '4K',
+      media_url TEXT NOT NULL,
+      prompt TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT 'UPLOAD',
+      duration_sec INTEGER NOT NULL DEFAULT 10,
+      device_id TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS id_card_templates (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      bg_gradient TEXT NOT NULL,
+      accent_color TEXT NOT NULL,
+      text_color TEXT NOT NULL,
+      badge_label TEXT NOT NULL DEFAULT 'AUTHORIZED STAFF',
+      layout TEXT NOT NULL DEFAULT 'VERTICAL',
+      is_default INTEGER NOT NULL DEFAULT 0
+    );
   `);
 
   // Safe migrations for existing DBs
@@ -387,6 +422,30 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
   }
 
   seedStockAndRecipes(db);
+
+  // Seed 10 Sample Staff ID Card Templates if empty
+  const tplCount = (db.prepare('SELECT COUNT(*) as count FROM id_card_templates').get() as { count: number }).count;
+  if (tplCount === 0) {
+    const sampleTemplates = [
+      ['tpl_1', '1. Classic Dark Navy', 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)', '#f59e0b', '#ffffff', 'OFFICIAL STAFF', 'VERTICAL', 1],
+      ['tpl_2', '2. Emerald Bistro', 'linear-gradient(135deg, #064e3b 0%, #047857 100%)', '#34d399', '#ffffff', 'HOSPITALITY TEAM', 'VERTICAL', 0],
+      ['tpl_3', '3. Royal Gold Heritage', 'linear-gradient(135deg, #451a03 0%, #78350f 100%)', '#fbbf24', '#fef3c7', 'CLASSIC STAFF', 'VERTICAL', 0],
+      ['tpl_4', '4. Minimalist Pearl', 'linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%)', '#0f172a', '#0f172a', 'TEAM MEMBER', 'HORIZONTAL', 0],
+      ['tpl_5', '5. Crimson Kitchen', 'linear-gradient(135deg, #7f1d1d 0%, #b91c1c 100%)', '#fde047', '#ffffff', 'CULINARY CREW', 'VERTICAL', 0],
+      ['tpl_6', '6. Ocean Teal', 'linear-gradient(135deg, #134e4a 0%, #0f766e 100%)', '#5eead4', '#ffffff', 'SERVICE PARTNER', 'HORIZONTAL', 0],
+      ['tpl_7', '7. Sunset Saffron', 'linear-gradient(135deg, #7c2d12 0%, #ea580c 100%)', '#ffedd5', '#ffffff', 'FLOOR STAFF', 'VERTICAL', 0],
+      ['tpl_8', '8. Corporate Slate', 'linear-gradient(135deg, #1e293b 0%, #334155 100%)', '#38bdf8', '#f8fafc', 'VERIFIED ID', 'HORIZONTAL', 0],
+      ['tpl_9', '9. Royal Purple', 'linear-gradient(135deg, #3b0764 0%, #6b21a8 100%)', '#e879f9', '#ffffff', 'VIP SERVICE', 'VERTICAL', 0],
+      ['tpl_10', '10. Midnight Neon', 'linear-gradient(135deg, #09090b 0%, #18181b 100%)', '#22c55e', '#fafafa', 'BISTROPASS', 'HORIZONTAL', 0],
+    ] as const;
+    const insTpl = db.prepare(
+      `INSERT INTO id_card_templates (id, name, bg_gradient, accent_color, text_color, badge_label, layout, is_default)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const t of sampleTemplates) {
+      insTpl.run(...t);
+    }
+  }
 
   // Backfill staff profile details if empty
   const staffBackfill: Array<[string, string, string, string, string, number, string]> = [

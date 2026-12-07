@@ -5,12 +5,17 @@ import type {
   BillSettings,
   Coupon,
   DiningTable,
+  IdCardTemplate,
   KitchenStation,
   MenuItem,
   PaymentOption,
   StaffPayrollRecord,
   StaffRole,
   StaffUser,
+  TvAdItem,
+  TvDevice,
+  TvMediaType,
+  TvResolution,
 } from '@amazon-model/shared';
 import { hashPassword, verifyToken } from '../auth.js';
 import { createSystemRouter } from './system.js';
@@ -18,9 +23,9 @@ import { createSystemRouter } from './system.js';
 export function createAdminRouter(db: DatabaseSync): Router {
   const router = Router();
 
-  // Enforce MANAGER role for all admin routes except public GET /config
+  // Enforce MANAGER role for all admin routes except public GET /config and /tv/playlist
   router.use((req, res, next) => {
-    if (req.method === 'GET' && req.path === '/config') {
+    if (req.method === 'GET' && (req.path === '/config' || req.path === '/tv/playlist')) {
       next();
       return;
     }
@@ -1534,6 +1539,401 @@ export function createAdminRouter(db: DatabaseSync): Router {
       db.exec('ROLLBACK');
       res.status(400).json({ error: err instanceof Error ? err.message : 'Bulk staff upload failed' });
     }
+  });
+
+  // ==================== TV DISPLAY DEVICES & 2K/4K/8K ADS ====================
+  router.get('/tv/playlist', (req, res) => {
+    const ipFilter = typeof req.query.ip === 'string' ? req.query.ip.trim() : '';
+    const devices = db
+      .prepare('SELECT * FROM tv_devices ORDER BY created_at DESC')
+      .all() as Array<{
+      id: string;
+      name: string;
+      ip_address: string;
+      resolution: TvResolution;
+      slide_interval_sec: number;
+      is_active: number;
+      created_at: string;
+    }>;
+
+    const matchedDevice = ipFilter ? devices.find((d) => d.ip_address === ipFilter) : undefined;
+    const ads = db
+      .prepare('SELECT * FROM tv_ads ORDER BY created_at DESC')
+      .all() as Array<{
+      id: string;
+      title: string;
+      media_type: TvMediaType;
+      resolution: TvResolution;
+      media_url: string;
+      prompt: string;
+      source: 'UPLOAD' | 'GEMINI_AI';
+      duration_sec: number;
+      device_id: string | null;
+      is_active: number;
+      created_at: string;
+    }>;
+
+    const filteredAds = matchedDevice
+      ? ads.filter((a) => !a.device_id || a.device_id === matchedDevice.id)
+      : ads;
+
+    res.json({
+      devices: devices.map((d) => ({
+        id: d.id,
+        name: d.name,
+        ipAddress: d.ip_address,
+        resolution: d.resolution,
+        slideIntervalSec: d.slide_interval_sec,
+        isActive: Boolean(d.is_active),
+        createdAt: d.created_at,
+      } satisfies TvDevice)),
+      ads: filteredAds.map((a) => ({
+        id: a.id,
+        title: a.title,
+        mediaType: a.media_type,
+        resolution: a.resolution,
+        mediaUrl: a.media_url,
+        prompt: a.prompt,
+        source: a.source,
+        durationSec: a.duration_sec,
+        deviceId: a.device_id,
+        isActive: Boolean(a.is_active),
+        createdAt: a.created_at,
+      } satisfies TvAdItem)),
+    });
+  });
+
+  router.post('/tv/devices', (req, res) => {
+    const { name, ipAddress, resolution, slideIntervalSec } = req.body as {
+      name?: string;
+      ipAddress?: string;
+      resolution?: TvResolution;
+      slideIntervalSec?: number;
+    };
+    if (!name?.trim() || !ipAddress?.trim()) {
+      res.status(400).json({ error: 'Device name and IP address are required' });
+      return;
+    }
+    const id = `tvd_${crypto.randomUUID().slice(0, 8)}`;
+    const resVal: TvResolution = resolution === '2K' || resolution === '8K' ? resolution : '4K';
+    const interval = Math.max(3, Math.round(Number(slideIntervalSec || 10)));
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO tv_devices (id, name, ip_address, resolution, slide_interval_sec, is_active, created_at)
+       VALUES (?, ?, ?, ?, ?, 1, ?)`
+    ).run(id, name.trim(), ipAddress.trim(), resVal, interval, now);
+    res.status(201).json({
+      device: {
+        id,
+        name: name.trim(),
+        ipAddress: ipAddress.trim(),
+        resolution: resVal,
+        slideIntervalSec: interval,
+        isActive: true,
+        createdAt: now,
+      } satisfies TvDevice,
+    });
+  });
+
+  router.delete('/tv/devices/:id', (req, res) => {
+    db.prepare('DELETE FROM tv_devices WHERE id = ?').run(String(req.params.id));
+    res.json({ deleted: true });
+  });
+
+  router.post('/tv/ads', (req, res) => {
+    const { title, mediaType, resolution, mediaUrl, durationSec, deviceId } = req.body as {
+      title?: string;
+      mediaType?: TvMediaType;
+      resolution?: TvResolution;
+      mediaUrl?: string;
+      durationSec?: number;
+      deviceId?: string | null;
+    };
+    if (!title?.trim() || !mediaUrl?.trim()) {
+      res.status(400).json({ error: 'Ad title and mediaUrl are required' });
+      return;
+    }
+    const id = `tvad_${crypto.randomUUID().slice(0, 8)}`;
+    const mType: TvMediaType = mediaType === 'VIDEO' ? 'VIDEO' : 'IMAGE';
+    const resVal: TvResolution = resolution === '2K' || resolution === '8K' ? resolution : '4K';
+    const dur = Math.max(3, Math.round(Number(durationSec || 10)));
+    const now = new Date().toISOString();
+
+    db.prepare(
+      `INSERT INTO tv_ads (id, title, media_type, resolution, media_url, prompt, source, duration_sec, device_id, is_active, created_at)
+       VALUES (?, ?, ?, ?, ?, '', 'UPLOAD', ?, ?, 1, ?)`
+    ).run(id, title.trim(), mType, resVal, mediaUrl.trim(), dur, deviceId || null, now);
+
+    res.status(201).json({
+      ad: {
+        id,
+        title: title.trim(),
+        mediaType: mType,
+        resolution: resVal,
+        mediaUrl: mediaUrl.trim(),
+        prompt: '',
+        source: 'UPLOAD',
+        durationSec: dur,
+        deviceId: deviceId || null,
+        isActive: true,
+        createdAt: now,
+      } satisfies TvAdItem,
+    });
+  });
+
+  router.post('/tv/ads/ai-generate', async (req, res) => {
+    const { prompt, mediaType, resolution, title, durationSec, deviceId } = req.body as {
+      prompt?: string;
+      mediaType?: TvMediaType;
+      resolution?: TvResolution;
+      title?: string;
+      durationSec?: number;
+      deviceId?: string | null;
+    };
+    if (!prompt?.trim()) {
+      res.status(400).json({ error: 'Prompt is required for Gemini AI Ad generation' });
+      return;
+    }
+
+    const mType: TvMediaType = mediaType === 'VIDEO' ? 'VIDEO' : 'IMAGE';
+    const resVal: TvResolution = resolution === '2K' || resolution === '8K' ? resolution : '4K';
+    const dims = resVal === '8K' ? { w: 7680, h: 4320 } : resVal === '2K' ? { w: 2560, h: 1440 } : { w: 3840, h: 2160 };
+    const cleanPrompt = prompt.trim();
+    const adTitle = (title || cleanPrompt.slice(0, 48)).trim();
+    const dur = Math.max(5, Math.round(Number(durationSec || 12)));
+
+    const bs = db.prepare('SELECT restaurant_name FROM bill_settings WHERE id = ?').get('default') as
+      | { restaurant_name?: string }
+      | undefined;
+    const brand = bs?.restaurant_name || 'BistroPOS Restaurant';
+
+    let headline = adTitle;
+    let subline = cleanPrompt;
+    let cta = 'ORDER NOW · FRESH & HOT';
+    let sourceLabel = 'Gemini AI High-Res Studio';
+    const apiKey = process.env.GEMINI_API_KEY;
+
+    if (apiKey) {
+      try {
+        const gemRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    {
+                      text: `Create a punchy ${resVal} TV digital signage ad copy for "${brand}" based on: "${cleanPrompt}". Return ONLY JSON: {"headline": string (max 6 words), "subline": string (max 14 words), "cta": string (max 5 words)}.`,
+                    },
+                  ],
+                },
+              ],
+            }),
+          }
+        );
+        if (gemRes.ok) {
+          const data = (await gemRes.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const txt = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          const match = txt.match(/\{[\s\S]*\}/);
+          if (match) {
+            const parsed = JSON.parse(match[0]) as { headline?: string; subline?: string; cta?: string };
+            if (parsed.headline) headline = parsed.headline;
+            if (parsed.subline) subline = parsed.subline;
+            if (parsed.cta) cta = parsed.cta;
+            sourceLabel = 'Gemini 2.5 Flash AI';
+          }
+        }
+      } catch {
+        // Use fallback copy
+      }
+    }
+
+    const esc = (s: string) =>
+      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const motionAnim =
+      mType === 'VIDEO'
+        ? `<animateTransform attributeName="transform" type="scale" values="1;1.06;1" dur="6s" repeatCount="indefinite" additive="sum"/>`
+        : '';
+
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${dims.w} ${dims.h}" width="${dims.w}" height="${dims.h}">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#7c2d12"/>
+    </linearGradient>
+    <linearGradient id="badge" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </linearGradient>
+  </defs>
+  <rect width="100%" height="100%" fill="url(#bg)"/>
+  <circle cx="${Math.round(dims.w * 0.85)}" cy="${Math.round(dims.h * 0.2)}" r="${Math.round(dims.h * 0.35)}" fill="#f59e0b" opacity="0.12">${motionAnim}</circle>
+  <rect x="${Math.round(dims.w * 0.07)}" y="${Math.round(dims.h * 0.12)}" width="${Math.round(dims.w * 0.24)}" height="${Math.round(dims.h * 0.07)}" rx="40" fill="url(#badge)"/>
+  <text x="${Math.round(dims.w * 0.19)}" y="${Math.round(dims.h * 0.168)}" fill="#ffffff" font-family="Arial,sans-serif" font-size="${Math.round(dims.h * 0.032)}" font-weight="bold" text-anchor="middle">${esc(brand.toUpperCase())} · ${resVal} ${mType}</text>
+  <text x="${Math.round(dims.w * 0.07)}" y="${Math.round(dims.h * 0.44)}" fill="#ffffff" font-family="Arial,sans-serif" font-size="${Math.round(dims.h * 0.09)}" font-weight="900">${esc(headline)}</text>
+  <text x="${Math.round(dims.w * 0.07)}" y="${Math.round(dims.h * 0.56)}" fill="#fde68a" font-family="Arial,sans-serif" font-size="${Math.round(dims.h * 0.042)}" font-weight="600">${esc(subline)}</text>
+  <rect x="${Math.round(dims.w * 0.07)}" y="${Math.round(dims.h * 0.7)}" width="${Math.round(dims.w * 0.38)}" height="${Math.round(dims.h * 0.11)}" rx="30" fill="#16a34a"/>
+  <text x="${Math.round(dims.w * 0.26)}" y="${Math.round(dims.h * 0.77)}" fill="#ffffff" font-family="Arial,sans-serif" font-size="${Math.round(dims.h * 0.04)}" font-weight="900" text-anchor="middle">${esc(cta)}</text>
+</svg>`;
+
+    const mediaUrl = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+    const id = `tvad_${crypto.randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+
+    db.prepare(
+      `INSERT INTO tv_ads (id, title, media_type, resolution, media_url, prompt, source, duration_sec, device_id, is_active, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'GEMINI_AI', ?, ?, 1, ?)`
+    ).run(id, adTitle, mType, resVal, mediaUrl, cleanPrompt, dur, deviceId || null, now);
+
+    res.status(201).json({
+      source: sourceLabel,
+      ad: {
+        id,
+        title: adTitle,
+        mediaType: mType,
+        resolution: resVal,
+        mediaUrl,
+        prompt: cleanPrompt,
+        source: 'GEMINI_AI',
+        durationSec: dur,
+        deviceId: deviceId || null,
+        isActive: true,
+        createdAt: now,
+      } satisfies TvAdItem,
+    });
+  });
+
+  router.patch('/tv/ads/:id', (req, res) => {
+    const id = String(req.params.id);
+    const { isActive } = req.body as { isActive?: boolean };
+    db.prepare('UPDATE tv_ads SET is_active = ? WHERE id = ?').run(isActive ? 1 : 0, id);
+    const row = db.prepare('SELECT * FROM tv_ads WHERE id = ?').get(id) as
+      | {
+          id: string;
+          title: string;
+          media_type: TvMediaType;
+          resolution: TvResolution;
+          media_url: string;
+          prompt: string;
+          source: 'UPLOAD' | 'GEMINI_AI';
+          duration_sec: number;
+          device_id: string | null;
+          is_active: number;
+          created_at: string;
+        }
+      | undefined;
+    if (!row) {
+      res.status(404).json({ error: 'TV Ad not found' });
+      return;
+    }
+    res.json({
+      ad: {
+        id: row.id,
+        title: row.title,
+        mediaType: row.media_type,
+        resolution: row.resolution,
+        mediaUrl: row.media_url,
+        prompt: row.prompt,
+        source: row.source,
+        durationSec: row.duration_sec,
+        deviceId: row.device_id,
+        isActive: Boolean(row.is_active),
+        createdAt: row.created_at,
+      } satisfies TvAdItem,
+    });
+  });
+
+  router.delete('/tv/ads/:id', (req, res) => {
+    db.prepare('DELETE FROM tv_ads WHERE id = ?').run(String(req.params.id));
+    res.json({ deleted: true });
+  });
+
+  // ==================== STAFF ID CARD TEMPLATES (10 SAMPLES + AI) ====================
+  router.get('/id-cards/templates', (_req, res) => {
+    const rows = db.prepare('SELECT * FROM id_card_templates ORDER BY rowid ASC').all() as Array<{
+      id: string;
+      name: string;
+      bg_gradient: string;
+      accent_color: string;
+      text_color: string;
+      badge_label: string;
+      layout: 'VERTICAL' | 'HORIZONTAL';
+      is_default: number;
+    }>;
+    res.json({
+      templates: rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        bgGradient: r.bg_gradient,
+        accentColor: r.accent_color,
+        textColor: r.text_color,
+        badgeLabel: r.badge_label,
+        layout: r.layout,
+        isDefault: Boolean(r.is_default),
+      } satisfies IdCardTemplate)),
+    });
+  });
+
+  router.post('/id-cards/templates/:id/default', (req, res) => {
+    const id = String(req.params.id);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('UPDATE id_card_templates SET is_default = 0').run();
+      db.prepare('UPDATE id_card_templates SET is_default = 1 WHERE id = ?').run(id);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to set default template' });
+      return;
+    }
+    const rows = db.prepare('SELECT * FROM id_card_templates ORDER BY rowid ASC').all() as Array<{
+      id: string;
+      name: string;
+      bg_gradient: string;
+      accent_color: string;
+      text_color: string;
+      badge_label: string;
+      layout: 'VERTICAL' | 'HORIZONTAL';
+      is_default: number;
+    }>;
+    res.json({
+      templates: rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        bgGradient: r.bg_gradient,
+        accentColor: r.accent_color,
+        textColor: r.text_color,
+        badgeLabel: r.badge_label,
+        layout: r.layout,
+        isDefault: Boolean(r.is_default),
+      } satisfies IdCardTemplate)),
+    });
+  });
+
+  router.post('/id-cards/templates/ai-generate', (req, res) => {
+    const { prompt } = req.body as { prompt?: string };
+    const clean = (prompt || 'Custom Restaurant VIP').trim();
+    const id = `tpl_${crypto.randomUUID().slice(0, 8)}`;
+    const tpl: IdCardTemplate = {
+      id,
+      name: `AI: ${clean.slice(0, 26)}`,
+      bgGradient: 'linear-gradient(135deg, #1e1b4b 0%, #312e81 100%)',
+      accentColor: '#fbbf24',
+      textColor: '#ffffff',
+      badgeLabel: clean.slice(0, 18).toUpperCase() || 'STAFF PASS',
+      layout: 'VERTICAL',
+      isDefault: false,
+    };
+    db.prepare(
+      `INSERT INTO id_card_templates (id, name, bg_gradient, accent_color, text_color, badge_label, layout, is_default)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0)`
+    ).run(tpl.id, tpl.name, tpl.bgGradient, tpl.accentColor, tpl.textColor, tpl.badgeLabel, tpl.layout);
+    res.status(201).json({ template: tpl });
   });
 
   router.use('/system', createSystemRouter(db));

@@ -13,6 +13,7 @@ import type {
   DiagnosisReport,
   DiningTable,
   DishIngredient,
+  IdCardTemplate,
   KitchenStation,
   KotStatus,
   MenuCategory,
@@ -31,6 +32,10 @@ import type {
   StaffUser,
   StockIngredient,
   StockMovement,
+  TvAdItem,
+  TvDevice,
+  TvMediaType,
+  TvResolution,
 } from './types.js';
 
 export interface ApiClientConfig {
@@ -900,6 +905,88 @@ export class RestaurantApiClient {
     return this.request<{ createdCount: number; expenses: DailyExpenseRecord[] }>('/reports/expenses/bulk', {
       method: 'POST',
       body: JSON.stringify({ expenses }),
+    });
+  }
+
+  getTvPlaylist(deviceIp?: string): Promise<{ devices: TvDevice[]; ads: TvAdItem[] }> {
+    const qs = deviceIp ? `?ip=${encodeURIComponent(deviceIp)}` : '';
+    return this.request<{ devices: TvDevice[]; ads: TvAdItem[] }>(`/admin/tv/playlist${qs}`);
+  }
+
+  createTvDevice(input: {
+    name: string;
+    ipAddress: string;
+    resolution: TvResolution;
+    slideIntervalSec?: number;
+  }): Promise<{ device: TvDevice }> {
+    return this.request<{ device: TvDevice }>('/admin/tv/devices', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  deleteTvDevice(id: string): Promise<{ deleted: boolean }> {
+    return this.request<{ deleted: boolean }>(`/admin/tv/devices/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  createTvAd(input: {
+    title: string;
+    mediaType: TvMediaType;
+    resolution: TvResolution;
+    mediaUrl: string;
+    durationSec?: number;
+    deviceId?: string | null;
+  }): Promise<{ ad: TvAdItem }> {
+    return this.request<{ ad: TvAdItem }>('/admin/tv/ads', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  generateAiTvAd(input: {
+    prompt: string;
+    mediaType: TvMediaType;
+    resolution: TvResolution;
+    title?: string;
+    durationSec?: number;
+    deviceId?: string | null;
+  }): Promise<{ ad: TvAdItem; source: string }> {
+    return this.request<{ ad: TvAdItem; source: string }>('/admin/tv/ads/ai-generate', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  toggleTvAd(id: string, isActive: boolean): Promise<{ ad: TvAdItem }> {
+    return this.request<{ ad: TvAdItem }>(`/admin/tv/ads/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isActive }),
+    });
+  }
+
+  deleteTvAd(id: string): Promise<{ deleted: boolean }> {
+    return this.request<{ deleted: boolean }>(`/admin/tv/ads/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  getIdCardTemplates(): Promise<{ templates: IdCardTemplate[] }> {
+    return this.request<{ templates: IdCardTemplate[] }>('/admin/id-cards/templates');
+  }
+
+  setDefaultIdCardTemplate(id: string): Promise<{ templates: IdCardTemplate[] }> {
+    return this.request<{ templates: IdCardTemplate[] }>(
+      `/admin/id-cards/templates/${encodeURIComponent(id)}/default`,
+      { method: 'POST' }
+    );
+  }
+
+  generateAiIdCardTemplate(prompt: string): Promise<{ template: IdCardTemplate }> {
+    return this.request<{ template: IdCardTemplate }>('/admin/id-cards/templates/ai-generate', {
+      method: 'POST',
+      body: JSON.stringify({ prompt }),
     });
   }
 }
