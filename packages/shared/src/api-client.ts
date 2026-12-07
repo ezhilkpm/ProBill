@@ -808,4 +808,98 @@ export class RestaurantApiClient {
       }
     );
   }
+
+  bulkUploadStock(
+    items: Array<{
+      name: string;
+      unit?: string;
+      qty: number;
+      minStockQty?: number;
+      costPerUnitRupees?: number;
+    }>
+  ): Promise<{ createdCount: number; updatedCount: number }> {
+    return this.request<{ createdCount: number; updatedCount: number }>('/stock/bulk', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    });
+  }
+
+  ocrParseReceipt(input: {
+    imageBase64: string;
+    mimeType?: string;
+    target?: 'STOCK' | 'EXPENSES';
+  }): Promise<{
+    source: string;
+    vendor: string;
+    date: string;
+    totalRupees: number;
+    items: Array<{
+      name: string;
+      qty: number;
+      unit: string;
+      unitPriceRupees: number;
+      totalRupees: number;
+      category: string;
+    }>;
+    note?: string;
+  }> {
+    return this.request('/stock/ocr-parse', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  bulkUploadMenu(
+    items: Array<{
+      name: string;
+      nameTa?: string;
+      categoryName?: string;
+      priceRupees: number;
+      taxPercent?: number;
+      isVeg?: boolean;
+      description?: string;
+    }>
+  ): Promise<{ createdCount: number; updatedCount: number }> {
+    return this.request<{ createdCount: number; updatedCount: number }>('/admin/menu/bulk', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    });
+  }
+
+  bulkUploadStaff(
+    users: Array<{
+      name: string;
+      email: string;
+      role?: StaffRole;
+      password?: string;
+      phone?: string;
+      aadharNumber?: string;
+      address?: string;
+      baseSalaryRupees?: number;
+      bankAccount?: string;
+      pinCode?: string;
+    }>
+  ): Promise<{ createdCount: number; skippedCount: number }> {
+    return this.request<{ createdCount: number; skippedCount: number }>('/admin/staff/bulk', {
+      method: 'POST',
+      body: JSON.stringify({ users }),
+    });
+  }
+
+  bulkUploadExpenses(
+    expenses: Array<{
+      title: string;
+      category?: string;
+      amountRupees?: number;
+      amountCents?: number;
+      paymentMethod?: PaymentMethod;
+      notes?: string;
+      expenseDate?: string;
+    }>
+  ): Promise<{ createdCount: number; expenses: DailyExpenseRecord[] }> {
+    return this.request<{ createdCount: number; expenses: DailyExpenseRecord[] }>('/reports/expenses/bulk', {
+      method: 'POST',
+      body: JSON.stringify({ expenses }),
+    });
+  }
 }

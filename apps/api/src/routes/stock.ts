@@ -481,5 +481,179 @@ export function createStockRouter(db: DatabaseSync): Router {
     res.json({ updatedCount, plan: buildDailyPlan(db, today) });
   });
 
+  router.post('/bulk', (req, res) => {
+    const { items } = req.body as {
+      items?: Array<{
+        name?: string;
+        unit?: string;
+        qty?: number;
+        minStockQty?: number;
+        costPerUnitRupees?: number;
+      }>;
+    };
+    if (!Array.isArray(items) || items.length === 0) {
+      res.status(400).json({ error: 'items array is required' });
+      return;
+    }
+
+    let createdCount = 0;
+    let updatedCount = 0;
+    const now = new Date().toISOString();
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const raw of items) {
+        const cleanName = (raw.name || '').trim();
+        if (!cleanName) continue;
+        const unit = (raw.unit || 'g').trim() || 'g';
+        const qty = Math.max(0, Number(raw.qty || 0));
+        const minQty = Math.max(0, Number(raw.minStockQty ?? 100));
+        const costCents = Math.max(0, Math.round(Number(raw.costPerUnitRupees || 0) * 100));
+
+        const existing = db
+          .prepare('SELECT id, current_qty, cost_per_unit_cents FROM ingredients WHERE LOWER(name) = LOWER(?)')
+          .get(cleanName) as { id: string; current_qty: number; cost_per_unit_cents: number } | undefined;
+
+        if (existing) {
+          db.prepare(
+            `UPDATE ingredients
+             SET current_qty = current_qty + ?,
+                 unit = COALESCE(NULLIF(?, ''), unit),
+                 min_stock_qty = CASE WHEN ? > 0 THEN ? ELSE min_stock_qty END,
+                 cost_per_unit_cents = CASE WHEN ? > 0 THEN ? ELSE cost_per_unit_cents END
+             WHERE id = ?`
+          ).run(qty, unit, minQty, minQty, costCents, costCents, existing.id);
+          if (qty > 0) {
+            db.prepare(
+              'INSERT INTO stock_movements (id, ingredient_id, movement_type, qty_delta, notes, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+            ).run(`sm_${crypto.randomUUID().slice(0, 8)}`, existing.id, 'RESTOCK', qty, 'Bulk upload restock', now);
+          }
+          updatedCount += 1;
+        } else {
+          const id = `ing_${crypto.randomUUID().slice(0, 8)}`;
+          db.prepare(
+            'INSERT INTO ingredients (id, name, unit, current_qty, min_stock_qty, cost_per_unit_cents) VALUES (?, ?, ?, ?, ?, ?)'
+          ).run(id, cleanName, unit, qty, minQty, costCents);
+          if (qty > 0) {
+            db.prepare(
+              'INSERT INTO stock_movements (id, ingredient_id, movement_type, qty_delta, notes, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+            ).run(`sm_${crypto.randomUUID().slice(0, 8)}`, id, 'RESTOCK', qty, 'Bulk upload opening stock', now);
+          }
+          createdCount += 1;
+        }
+      }
+      db.exec('COMMIT');
+      res.status(201).json({ createdCount, updatedCount });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Bulk stock upload failed' });
+    }
+  });
+
+  router.post('/ocr-parse', async (req, res) => {
+    const { imageBase64, mimeType, target } = req.body as {
+      imageBase64?: string;
+      mimeType?: string;
+      target?: 'STOCK' | 'EXPENSES';
+    };
+    const today = new Date().toISOString().slice(0, 10);
+    if (!imageBase64?.trim()) {
+      res.status(400).json({ error: 'imageBase64 is required' });
+      return;
+    }
+
+    const base64Data = imageBase64.replace(/^data:[^;]+;base64,/, '').trim();
+    const cleanMime = (mimeType || 'image/jpeg').trim();
+    const apiKey = process.env.GEMINI_API_KEY;
+
+    if (!apiKey) {
+      res.json({
+        source: 'Manual Review Required',
+        vendor: '',
+        date: today,
+        totalRupees: 0,
+        items: [],
+        note: 'GEMINI_API_KEY is not configured on the server. Add rows manually below to confirm.',
+      });
+      return;
+    }
+
+    try {
+      const prompt = `Extract all line items from this restaurant vendor/purchase receipt image for ${
+        target === 'EXPENSES' ? 'daily expense entry' : 'kitchen stock restocking'
+      }. Return ONLY valid JSON with no markdown: {"vendor": string, "date": "YYYY-MM-DD", "totalRupees": number, "items": [{"name": string, "qty": number, "unit": "g"|"kg"|"ml"|"l"|"pcs", "unitPriceRupees": number, "totalRupees": number, "category": string}]}.`;
+
+      const gemRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: prompt },
+                  { inlineData: { mimeType: cleanMime, data: base64Data } },
+                ],
+              },
+            ],
+          }),
+        }
+      );
+
+      if (gemRes.ok) {
+        const data = (await gemRes.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const text = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const match = text.match(/\{[\s\S]*\}/);
+        if (match) {
+          const parsed = JSON.parse(match[0]) as {
+            vendor?: string;
+            date?: string;
+            totalRupees?: number;
+            items?: Array<{
+              name?: string;
+              qty?: number;
+              unit?: string;
+              unitPriceRupees?: number;
+              totalRupees?: number;
+              category?: string;
+            }>;
+          };
+          const items = (parsed.items || [])
+            .filter((i) => i.name?.trim())
+            .map((i) => ({
+              name: String(i.name).trim(),
+              qty: Math.max(0, Number(i.qty || 1)),
+              unit: String(i.unit || 'pcs').trim(),
+              unitPriceRupees: Math.max(0, Number(i.unitPriceRupees || 0)),
+              totalRupees: Math.max(0, Number(i.totalRupees || 0)),
+              category: String(i.category || 'Groceries & Vegetables').trim(),
+            }));
+          res.json({
+            source: 'Gemini Vision OCR',
+            vendor: String(parsed.vendor || '').trim(),
+            date: String(parsed.date || today).slice(0, 10),
+            totalRupees: Number(parsed.totalRupees || 0),
+            items,
+          });
+          return;
+        }
+      }
+    } catch {
+      // Fall through to manual review
+    }
+
+    res.json({
+      source: 'Manual Review Required',
+      vendor: '',
+      date: today,
+      totalRupees: 0,
+      items: [],
+      note: 'Could not auto-extract items from this image. Please add or edit rows manually before confirming.',
+    });
+  });
+
   return router;
 }

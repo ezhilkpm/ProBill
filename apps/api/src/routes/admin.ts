@@ -1390,6 +1390,152 @@ export function createAdminRouter(db: DatabaseSync): Router {
     });
   });
 
+  router.post('/menu/bulk', (req, res) => {
+    const { items } = req.body as {
+      items?: Array<{
+        name?: string;
+        nameTa?: string;
+        categoryName?: string;
+        priceRupees?: number;
+        taxPercent?: number;
+        isVeg?: boolean;
+        description?: string;
+      }>;
+    };
+    if (!Array.isArray(items) || items.length === 0) {
+      res.status(400).json({ error: 'items array is required' });
+      return;
+    }
+
+    let createdCount = 0;
+    let updatedCount = 0;
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const raw of items) {
+        const cleanName = (raw.name || '').trim();
+        if (!cleanName) continue;
+        const catName = (raw.categoryName || 'General').trim();
+        let cat = db
+          .prepare('SELECT id FROM menu_categories WHERE LOWER(name) = LOWER(?)')
+          .get(catName) as { id: string } | undefined;
+        if (!cat) {
+          const catId = `mcat_${crypto.randomUUID().slice(0, 8)}`;
+          const slug = `${catName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${catId.slice(-4)}`;
+          db.prepare('INSERT INTO menu_categories (id, name, slug, sort_order) VALUES (?, ?, ?, 99)').run(
+            catId,
+            catName,
+            slug
+          );
+          cat = { id: catId };
+        }
+
+        const priceCents = Math.max(0, Math.round(Number(raw.priceRupees || 0) * 100));
+        const taxRateBps = Math.max(0, Math.round(Number(raw.taxPercent ?? 5) * 100));
+        const isVeg = raw.isVeg === false ? 0 : 1;
+        const cleanTa = (raw.nameTa || '').trim();
+        const cleanDesc = (raw.description || '').trim();
+
+        const existing = db
+          .prepare('SELECT id FROM menu_items WHERE LOWER(name) = LOWER(?)')
+          .get(cleanName) as { id: string } | undefined;
+
+        if (existing) {
+          db.prepare(
+            `UPDATE menu_items
+             SET category_id = ?, price_cents = ?, tax_rate_bps = ?, is_veg = ?,
+                 name_ta = COALESCE(NULLIF(?, ''), name_ta),
+                 description = COALESCE(NULLIF(?, ''), description)
+             WHERE id = ?`
+          ).run(cat.id, priceCents, taxRateBps, isVeg, cleanTa, cleanDesc, existing.id);
+          updatedCount += 1;
+        } else {
+          db.prepare(
+            `INSERT INTO menu_items (id, category_id, name, name_ta, description, image_url, price_cents, tax_rate_bps, is_veg, is_available, modifiers_json)
+             VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, 1, '[]')`
+          ).run(`mi_${crypto.randomUUID().slice(0, 8)}`, cat.id, cleanName, cleanTa, cleanDesc, priceCents, taxRateBps, isVeg);
+          createdCount += 1;
+        }
+      }
+      db.exec('COMMIT');
+      res.status(201).json({ createdCount, updatedCount });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Bulk menu upload failed' });
+    }
+  });
+
+  router.post('/staff/bulk', (req, res) => {
+    const { users } = req.body as {
+      users?: Array<{
+        name?: string;
+        email?: string;
+        role?: StaffRole;
+        password?: string;
+        phone?: string;
+        aadharNumber?: string;
+        address?: string;
+        baseSalaryRupees?: number;
+        bankAccount?: string;
+        pinCode?: string;
+      }>;
+    };
+    if (!Array.isArray(users) || users.length === 0) {
+      res.status(400).json({ error: 'users array is required' });
+      return;
+    }
+
+    let createdCount = 0;
+    let skippedCount = 0;
+    const now = new Date().toISOString();
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const u of users) {
+        const cleanName = (u.name || '').trim();
+        const cleanEmail = (u.email || '').trim().toLowerCase();
+        if (!cleanName || !cleanEmail) {
+          skippedCount += 1;
+          continue;
+        }
+        const exists = db.prepare('SELECT id FROM staff_users WHERE LOWER(email) = LOWER(?)').get(cleanEmail);
+        if (exists) {
+          skippedCount += 1;
+          continue;
+        }
+        const validRole: StaffRole =
+          u.role === 'MANAGER' || u.role === 'CASHIER' || u.role === 'CHEF' ? u.role : 'WAITER';
+        const cleanAadhar = (u.aadharNumber || '').replace(/\D/g, '').slice(0, 12).replace(/(\d{4})(?=\d)/g, '$1 ');
+        const salaryCents = Math.max(0, Math.round(Number(u.baseSalaryRupees || 0) * 100));
+        const pin = (u.pinCode || '1234').replace(/\D/g, '').slice(0, 6) || '1234';
+
+        db.prepare(
+          `INSERT INTO staff_users (id, email, password_hash, name, role, phone, aadhar_number, address, base_salary_cents, bank_account, pin_code, pattern_code, is_active, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '1-2-3-6', 1, ?)`
+        ).run(
+          `stf_${crypto.randomUUID().slice(0, 8)}`,
+          cleanEmail,
+          hashPassword(u.password || 'Demo1234!'),
+          cleanName,
+          validRole,
+          (u.phone || '').trim(),
+          cleanAadhar,
+          (u.address || '').trim(),
+          salaryCents,
+          (u.bankAccount || '').trim(),
+          pin,
+          now
+        );
+        createdCount += 1;
+      }
+      db.exec('COMMIT');
+      res.status(201).json({ createdCount, skippedCount });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Bulk staff upload failed' });
+    }
+  });
+
   router.use('/system', createSystemRouter(db));
 
   return router;

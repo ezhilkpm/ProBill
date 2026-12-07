@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { BulkAndOcrPanel } from '@/components/BulkAndOcrPanel';
 import {
   formatCurrency,
   type AdminConfig,
@@ -810,6 +811,7 @@ export default function AdminPage() {
 
       {tab === 'menu' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <BulkAndOcrPanel mode="MENU" onUploaded={loadAll} />
           <form onSubmit={handleAddMenu} className="card" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <strong style={{ width: '100%' }}>+ Add New Dish</strong>
             <input className="input" style={{ flex: 2, minWidth: 150 }} placeholder="Dish name (English)" value={newItemName} onChange={(e) => setNewItemName(e.target.value)} required />
@@ -2359,6 +2361,7 @@ export default function AdminPage() {
 
       {tab === 'staff' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <BulkAndOcrPanel mode="STAFF" onUploaded={loadAll} />
           <form
             onSubmit={async (e) => {
               e.preventDefault();

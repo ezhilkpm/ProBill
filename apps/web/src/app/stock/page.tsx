@@ -9,6 +9,7 @@ import type {
   StockMovement,
 } from '@amazon-model/shared';
 import { usePosStore } from '@/lib/store';
+import { BulkAndOcrPanel } from '@/components/BulkAndOcrPanel';
 
 type StockTab = 'stock' | 'recipes' | 'plan';
 
@@ -224,6 +225,7 @@ export default function StockPage() {
 
         {tab === 'stock' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <BulkAndOcrPanel mode="STOCK" onUploaded={loadAll} />
             <form
               onSubmit={async (e) => {
                 e.preventDefault();

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { formatCurrency, type DailyReport, type PaymentMethod, type RestaurantOrder } from '@amazon-model/shared';
 import { usePosStore } from '@/lib/store';
+import { BulkAndOcrPanel } from '@/components/BulkAndOcrPanel';
 
 type RangeKey = 'today' | '7d' | '30d' | '3m' | '6m' | 'custom';
 
@@ -690,6 +691,7 @@ export default function ReportsPage() {
               </div>
 
               {/* Daily Spend Logger + Expense Ledger */}
+              <BulkAndOcrPanel mode="EXPENSES" onUploaded={loadReport} />
               <div className="card">
                 <h2 style={{ marginTop: 0, fontSize: 18 }}>🧾 Daily Spend &amp; Expense Entry</h2>
                 <form

@@ -245,5 +245,33 @@ describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
     // Clean up test backup files
     await client.deleteBackup(backup.id);
     await client.deleteBackup(restoreRes.safetyBackupId);
+
+    // Bulk Stock, Menu, Staff, Expenses & Receipt OCR Parse
+    const bulkStockRes = await client.bulkUploadStock([
+      { name: 'Bulk Basmati Rice', unit: 'kg', qty: 15, minStockQty: 3, costPerUnitRupees: 95 },
+    ]);
+    assert.equal(bulkStockRes.createdCount, 1);
+
+    const bulkMenuRes = await client.bulkUploadMenu([
+      { name: 'Bulk Paneer Roll', categoryName: 'Starters', priceRupees: 120, taxPercent: 5, isVeg: true },
+    ]);
+    assert.equal(bulkMenuRes.createdCount, 1);
+
+    const bulkStaffRes = await client.bulkUploadStaff([
+      { name: 'Bulk Waiter', email: 'bulkwaiter@bistro-pos.dev', role: 'WAITER', phone: '9988776655', baseSalaryRupees: 15000 },
+    ]);
+    assert.equal(bulkStaffRes.createdCount, 1);
+
+    const bulkExpRes = await client.bulkUploadExpenses([
+      { title: 'Bulk Market Veg', category: 'Groceries & Vegetables', amountRupees: 450, paymentMethod: 'CASH' },
+    ]);
+    assert.equal(bulkExpRes.createdCount, 1);
+
+    const ocrRes = await client.ocrParseReceipt({
+      imageBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      mimeType: 'image/png',
+      target: 'STOCK',
+    });
+    assert.ok(Array.isArray(ocrRes.items));
   });
 });

@@ -1555,6 +1555,71 @@ export function createPosRouter(db: DatabaseSync): Router {
     res.status(201).json({ expense });
   });
 
+  router.post('/reports/expenses/bulk', (req: AuthenticatedRequest, res) => {
+    const { expenses } = req.body as {
+      expenses?: Array<{
+        title?: string;
+        category?: string;
+        amountRupees?: number;
+        amountCents?: number;
+        paymentMethod?: PaymentMethod;
+        notes?: string;
+        expenseDate?: string;
+      }>;
+    };
+    if (!Array.isArray(expenses) || expenses.length === 0) {
+      res.status(400).json({ error: 'expenses array is required' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const createdBy = req.user?.name || 'Staff';
+    const created: DailyExpenseRecord[] = [];
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const raw of expenses) {
+        const title = (raw.title || '').trim();
+        const cents =
+          typeof raw.amountCents === 'number'
+            ? Math.round(raw.amountCents)
+            : Math.round(Number(raw.amountRupees || 0) * 100);
+        if (!title || !Number.isFinite(cents) || cents <= 0) continue;
+
+        const id = `exp_${crypto.randomUUID().slice(0, 10)}`;
+        const category = (raw.category || 'General').trim();
+        const method: PaymentMethod =
+          raw.paymentMethod === 'UPI' || raw.paymentMethod === 'CARD' || raw.paymentMethod === 'ONLINE'
+            ? raw.paymentMethod
+            : 'CASH';
+        const expenseDate = (raw.expenseDate || now.slice(0, 10)).slice(0, 10);
+        const notes = (raw.notes || '').trim();
+
+        db.prepare(
+          `INSERT INTO daily_expenses (id, title, category, amount_cents, payment_method, notes, expense_date, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(id, title, category, cents, method, notes, expenseDate, createdBy, now);
+
+        created.push({
+          id,
+          title,
+          category,
+          amountCents: cents,
+          paymentMethod: method,
+          notes,
+          expenseDate,
+          createdBy,
+          createdAt: now,
+        });
+      }
+      db.exec('COMMIT');
+      res.status(201).json({ createdCount: created.length, expenses: created });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Bulk expense upload failed' });
+    }
+  });
+
   router.delete('/reports/expenses/:id', (req, res) => {
     const id = String(req.params.id);
     const result = db.prepare('DELETE FROM daily_expenses WHERE id = ?').run(id);
