@@ -349,6 +349,7 @@ const CORE_RESTORE_TABLES = [
   'menu_items',
   'staff_users',
   'ingredients',
+  'stock_movements',
   'menu_item_ingredients',
   'daily_make_plan',
   'orders',
@@ -356,6 +357,9 @@ const CORE_RESTORE_TABLES = [
   'payments',
   'staff_payroll',
   'staff_activity_logs',
+  'printer_profiles',
+  'daily_expenses',
+  'bill_counters',
 ];
 
 function safeRestoreFromBackup(

@@ -201,5 +201,49 @@ describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
     assert.ok(planRes.plan.length >= 9);
     const syncRes = await client.syncStockAvailability();
     assert.ok(syncRes.plan.length >= 9);
+
+    // Database Backup, Self-Diagnosis, Download & Safe Restore
+    const { backup } = await client.createBackup('DB');
+    assert.ok(backup.id);
+    assert.equal(backup.type, 'DB');
+    assert.ok(backup.sizeBytes > 0);
+
+    const listRes = await client.getSystemBackups();
+    assert.ok(listRes.backups.some((b) => b.id === backup.id));
+
+    const { settings: updatedBakSettings } = await client.updateBackupSettings({ retentionCount: 12 });
+    assert.equal(updatedBakSettings.retentionCount, 12);
+
+    const dlRes = await fetch(`${baseUrl}/admin/system/backups/${encodeURIComponent(backup.id)}/download`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    assert.equal(dlRes.status, 200);
+    const dlBuf = await dlRes.arrayBuffer();
+    assert.ok(dlBuf.byteLength > 0);
+
+    const { report: diagReport } = await client.runSystemDiagnosis();
+    assert.ok(diagReport.checks.length >= 4);
+    assert.ok(['HEALTHY', 'WARN', 'ERROR'].includes(diagReport.overallStatus));
+
+    // Create a post-backup expense, then restore to the backup and verify rollback
+    const { expense: postBakExp } = await client.createExpense({
+      title: 'Post-Backup Temp Expense',
+      category: 'Misc',
+      amountCents: 12300,
+      paymentMethod: 'CASH',
+    });
+    const repBeforeRestore = await client.getDailyReport();
+    assert.ok(repBeforeRestore.report.expenses.some((e) => e.id === postBakExp.id));
+
+    const restoreRes = await client.restoreBackup(backup.id);
+    assert.equal(restoreRes.restored, true);
+    assert.ok(restoreRes.safetyBackupId);
+
+    const repAfterRestore = await client.getDailyReport();
+    assert.equal(repAfterRestore.report.expenses.some((e) => e.id === postBakExp.id), false);
+
+    // Clean up test backup files
+    await client.deleteBackup(backup.id);
+    await client.deleteBackup(restoreRes.safetyBackupId);
   });
 });
