@@ -69,7 +69,8 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [activeOrder, setActiveOrder] = useState<RestaurantOrder | null>(null);
   const [statusAlert, setStatusAlert] = useState<StatusAlert | null>(null);
-  const [readyPopup, setReadyPopup] = useState<ReadyPopup | null>(null);
+  const [readyQueue, setReadyQueue] = useState<ReadyPopup[]>([]);
+  const readyPopup = readyQueue[0] ?? null;
   const toneEnabledRef = useRef(true);
   const vibrationEnabledRef = useRef(true);
   const initializedRef = useRef(false);
@@ -120,19 +121,17 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
           const nextItemMap = new Map<string, string>();
           const nextUpiAlertMap = new Map<string, string>();
           let latestAlert: { message: string; kind: StatusToneKind } | null = null;
-          let latestReadyPopup: ReadyPopup | null = null;
+          const newlyReadyPopups: ReadyPopup[] = [];
 
           for (const ord of res.orders) {
             if (ord.status === 'PAID' || ord.status === 'CANCELLED') continue;
-            // Waiters only receive alerts/notifications for their own assigned (or unassigned) tables/orders
-            if (user.role === 'WAITER' && ord.staffId && ord.staffId !== user.id) {
-              continue;
-            }
+            const isAssignedToOtherWaiter =
+              user.role === 'WAITER' && ord.staffId && ord.staffId !== user.id;
             nextOrderMap.set(ord.id, ord.status);
             const label = ord.tableNumber || ord.tokenNumber || ord.billNumber;
             const prevOrdStatus = orderStatusMapRef.current.get(ord.id);
 
-            if (ord.upiAlertAt) {
+            if (!isAssignedToOtherWaiter && ord.upiAlertAt) {
               nextUpiAlertMap.set(ord.id, ord.upiAlertAt);
               const prevUpi = upiAlertMapRef.current.get(ord.id);
               if (initializedRef.current && prevUpi !== ord.upiAlertAt) {
@@ -143,7 +142,7 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
               }
             }
 
-            if (initializedRef.current && prevOrdStatus && prevOrdStatus !== ord.status) {
+            if (!isAssignedToOtherWaiter && initializedRef.current && prevOrdStatus && prevOrdStatus !== ord.status) {
               if (ord.status === 'BILLED') {
                 latestAlert = {
                   message: `🔔 ${label} moved to ${ord.status}`,
@@ -156,27 +155,28 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
               nextItemMap.set(item.id, item.kotSent ? item.kotStatus : 'UNSENT');
               const prevItemStatus = itemStatusMapRef.current.get(item.id);
 
-              if (
-                user.role === 'WAITER' &&
+              const shouldShowReadyPopup =
+                (user.role === 'WAITER' || ord.staffId === user.id) &&
                 item.kotSent &&
                 item.kotStatus === 'READY' &&
-                !seenReadyPopupIdsRef.current.has(item.id)
-              ) {
+                !seenReadyPopupIdsRef.current.has(item.id);
+
+              if (shouldShowReadyPopup) {
                 seenReadyPopupIdsRef.current.add(item.id);
-                latestReadyPopup = {
+                newlyReadyPopups.push({
                   orderId: ord.id,
                   itemId: item.id,
                   tableLabel: label,
                   itemName: item.itemName,
                   quantity: item.quantity,
-                };
+                });
                 latestAlert = {
                   message: `🔔 ${label}: ${item.quantity}× ${item.itemName} is READY!`,
                   kind: 'READY',
                 };
               }
 
-              if (initializedRef.current) {
+              if (initializedRef.current && !isAssignedToOtherWaiter) {
                 if (item.kotSent && item.kotStatus === 'NEW' && (!prevItemStatus || prevItemStatus === 'UNSENT')) {
                   if (user.role !== 'WAITER') {
                     latestAlert = {
@@ -206,8 +206,12 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
           upiAlertMapRef.current = nextUpiAlertMap;
           initializedRef.current = true;
 
-          if (latestReadyPopup) {
-            setReadyPopup(latestReadyPopup);
+          if (newlyReadyPopups.length > 0) {
+            setReadyQueue((prev) => {
+              const existingIds = new Set(prev.map((p) => p.itemId));
+              const additions = newlyReadyPopups.filter((p) => !existingIds.has(p.itemId));
+              return additions.length > 0 ? [...prev, ...additions] : prev;
+            });
           }
           if (latestAlert) {
             triggerAlert(latestAlert.message, latestAlert.kind);
@@ -239,13 +243,13 @@ export function MobileStoreProvider({ children }: { children: React.ReactNode })
   }, []);
 
   const dismissReadyPopup = useCallback(() => {
-    setReadyPopup(null);
+    setReadyQueue((prev) => prev.slice(1));
   }, []);
 
   const markReadyItemServed = useCallback(
     async (orderId: string, itemId: string) => {
       await api.updateItemKotStatus(orderId, itemId, 'SERVED');
-      setReadyPopup(null);
+      setReadyQueue((prev) => prev.filter((p) => p.itemId !== itemId));
     },
     [api]
   );

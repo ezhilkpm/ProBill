@@ -25,8 +25,8 @@ function StatusBanner() {
 }
 
 function ReadyPopupModal() {
-  const { user, readyPopup, dismissReadyPopup, markReadyItemServed } = useMobileStore();
-  if (!readyPopup || user?.role !== 'WAITER') return null;
+  const { readyPopup, dismissReadyPopup, markReadyItemServed } = useMobileStore();
+  if (!readyPopup) return null;
 
   return (
     <Modal
