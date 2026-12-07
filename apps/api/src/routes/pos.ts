@@ -201,14 +201,24 @@ function getBillingDateParts(date = new Date()): {
   return { yy, mm, dd, yymmdd: `${yy}${mm}${dd}`, isoDate: `20${yy}-${mm}-${dd}` };
 }
 
-function nextAtomicCounter(db: DatabaseSync, counterKey: string, maxSeq: number): number {
+function nextAtomicCounter(db: DatabaseSync, counterKey: string, maxSeq?: number): number {
+  if (typeof maxSeq === 'number') {
+    const row = db
+      .prepare(
+        `INSERT INTO bill_counters (counter_key, last_seq) VALUES (?, 1)
+         ON CONFLICT(counter_key) DO UPDATE SET last_seq = CASE WHEN last_seq >= ? THEN 1 ELSE last_seq + 1 END
+         RETURNING last_seq`
+      )
+      .get(counterKey, maxSeq) as { last_seq: number };
+    return row.last_seq;
+  }
   const row = db
     .prepare(
       `INSERT INTO bill_counters (counter_key, last_seq) VALUES (?, 1)
-       ON CONFLICT(counter_key) DO UPDATE SET last_seq = CASE WHEN last_seq >= ? THEN 1 ELSE last_seq + 1 END
+       ON CONFLICT(counter_key) DO UPDATE SET last_seq = last_seq + 1
        RETURNING last_seq`
     )
-    .get(counterKey, maxSeq) as { last_seq: number };
+    .get(counterKey) as { last_seq: number };
   return row.last_seq;
 }
 
@@ -467,7 +477,7 @@ export function createPosRouter(db: DatabaseSync): Router {
       .get('default') as { restaurant_name?: string } | undefined;
     const prefix = getRestaurantInitials(bsRow?.restaurant_name);
     const { yy, yymmdd, isoDate } = getBillingDateParts();
-    const billSeq = nextAtomicCounter(db, `BILL-${yy}`, 999999);
+    const billSeq = nextAtomicCounter(db, `BILL-${yy}`);
     const billNumber = `${prefix}${yymmdd}-${String(billSeq).padStart(6, '0')}`;
 
     let tokenNumber: string | null = null;
