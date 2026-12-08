@@ -568,9 +568,9 @@ export default function AdminPage() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 14 }}>
               {(
                 [
-                  { key: 'webLogoUrl', title: '🌐 Web Page Logo', hint: 'Shown in Web Portal header' },
+                  { key: 'webLogoUrl', title: '🌐 Web & Login Page Logo', hint: 'Shown in Web header & Login card' },
                   { key: 'appLogoUrl', title: '📱 Mobile App Logo', hint: 'Shown on Mobile App & Lock screen' },
-                  { key: 'backgroundLogoUrl', title: '🖼️ Background / Watermark Logo', hint: 'Subtle background watermark' },
+                  { key: 'backgroundLogoUrl', title: '🖼️ Hotel Login BG & Watermark', hint: 'Full-screen BG on Web Login & watermark' },
                 ] as const
               ).map((slot) => {
                 const value = billForm[slot.key];
