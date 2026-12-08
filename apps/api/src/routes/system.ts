@@ -16,6 +16,7 @@ import type {
   PrinterMode,
   PrinterProfile,
 } from '@amazon-model/shared';
+import { hashPassword } from '../auth.js';
 import { dispatchPrintJob, listOsPrinters } from '../printer.js';
 
 const GITHUB_REPO = process.env.GITHUB_REPO || 'ezhilkpm/ProBill';
@@ -1149,6 +1150,219 @@ export function createSystemRouter(db: DatabaseSync): Router {
     const id = String(req.params.id);
     const resDel = db.prepare('DELETE FROM printer_profiles WHERE id = ?').run(id);
     res.json({ deleted: resDel.changes > 0 });
+  });
+
+  router.post('/simulate-bulk', (req, res) => {
+    const startedAt = Date.now();
+    const { days, billsPerDay, waitersCount } = req.body as {
+      days?: number;
+      billsPerDay?: number;
+      waitersCount?: number;
+    };
+    const numDays = Math.min(30, Math.max(1, Math.round(Number(days || 10))));
+    const perDay = Math.min(1000, Math.max(1, Math.round(Number(billsPerDay || 500))));
+    const numWaiters = Math.min(20, Math.max(1, Math.round(Number(waitersCount || 5))));
+
+    let waiters = db
+      .prepare("SELECT id, name FROM staff_users WHERE role = 'WAITER' AND is_active = 1 ORDER BY created_at ASC")
+      .all() as Array<{ id: string; name: string }>;
+
+    const nowIso = new Date().toISOString();
+    while (waiters.length < numWaiters) {
+      const idx = waiters.length + 1;
+      const email = `waiter${idx}@bistro-pos.dev`;
+      const existing = db.prepare('SELECT id, name FROM staff_users WHERE LOWER(email) = LOWER(?)').get(email) as
+        | { id: string; name: string }
+        | undefined;
+      if (existing) {
+        db.prepare("UPDATE staff_users SET is_active = 1, role = 'WAITER' WHERE id = ?").run(existing.id);
+        waiters.push(existing);
+      } else {
+        const wId = `stf_sim_w${idx}_${crypto.randomUUID().slice(0, 4)}`;
+        const wName = `Waiter ${idx}`;
+        db.prepare(
+          `INSERT INTO staff_users (id, email, password_hash, name, role, phone, base_salary_cents, pin_code, pattern_code, is_active, created_at)
+           VALUES (?, ?, ?, ?, 'WAITER', ?, 1800000, '1234', '1-2-3-6', 1, ?)`
+        ).run(wId, email, hashPassword('Demo1234!'), wName, `98765000${String(idx).padStart(2, '0')}`, nowIso);
+        waiters.push({ id: wId, name: wName });
+      }
+    }
+    waiters = waiters.slice(0, numWaiters);
+
+    const tables = db.prepare('SELECT id FROM dining_tables WHERE is_active = 1').all() as Array<{ id: string }>;
+    const menuItems = db
+      .prepare('SELECT id, name, name_ta, price_cents, tax_rate_bps FROM menu_items WHERE is_available = 1')
+      .all() as Array<{ id: string; name: string; name_ta: string; price_cents: number; tax_rate_bps: number }>;
+
+    if (menuItems.length === 0) {
+      res.status(400).json({ error: 'No available menu items to simulate' });
+      return;
+    }
+
+    const bsRow = db
+      .prepare('SELECT restaurant_name FROM bill_settings WHERE id = ?')
+      .get('default') as { restaurant_name?: string } | undefined;
+    const words = (bsRow?.restaurant_name || 'Classic Restaurant')
+      .trim()
+      .split(/\s+/)
+      .map((w) => w.replace(/[^a-zA-Z0-9]/g, ''))
+      .filter(Boolean);
+    const prefix =
+      words.length >= 2
+        ? words
+            .slice(0, 4)
+            .map((w) => w[0].toUpperCase())
+            .join('')
+        : words[0]?.slice(0, 2).toUpperCase() || 'CR';
+
+    const insOrder = db.prepare(
+      `INSERT INTO orders (
+         id, bill_number, token_number, table_id, order_type, status,
+         subtotal_cents, tax_cents, service_charge_cents, packaging_charge_cents,
+         discount_cents, total_cents, staff_id, idempotency_key,
+         created_at, kot_sent_at, served_at, billed_at, paid_at
+       ) VALUES (?, ?, ?, ?, ?, 'PAID', ?, ?, 0, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    const insItem = db.prepare(
+      `INSERT INTO order_items (id, order_id, menu_item_id, item_name, item_name_ta, unit_price_cents, tax_rate_bps, quantity, notes, kot_sent, kot_status, served_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 1, 'SERVED', ?)`
+    );
+    const insPay = db.prepare(
+      `INSERT INTO payments (id, order_id, method, amount_cents, reference, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    );
+    const insExp = db.prepare(
+      `INSERT INTO daily_expenses (id, title, category, amount_cents, payment_method, notes, expense_date, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, 'Live simulation expense', ?, 'Simulator', ?)`
+    );
+
+    const payMethods = ['UPI', 'CASH', 'CARD', 'ONLINE'] as const;
+    const expCategories = ['Groceries & Vegetables', 'Meat & Seafood', 'Gas & Fuel', 'Milk & Dairy'];
+    const batchTag = crypto.randomUUID().slice(0, 6);
+    const now = new Date();
+    const curYy = now.toISOString().slice(2, 4);
+    const curCounter = db
+      .prepare('SELECT last_seq FROM bill_counters WHERE counter_key = ?')
+      .get(`BILL-${curYy}`) as { last_seq: number } | undefined;
+    let seq = curCounter?.last_seq || 0;
+    let totalDishes = 0;
+    let totalRevenueCents = 0;
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (let dayOffset = numDays - 1; dayOffset >= 0; dayOffset--) {
+        const d = new Date(now);
+        d.setUTCDate(d.getUTCDate() - dayOffset);
+        const ymd = d.toISOString().slice(0, 10);
+        const yy = ymd.slice(2, 4);
+        const mm = ymd.slice(5, 7);
+        const dd = ymd.slice(8, 10);
+
+        for (let b = 1; b <= perDay; b++) {
+          seq += 1;
+          const orderId = `sim_${batchTag}_${dayOffset}_${b}`;
+          const billNumber = `${prefix}${yy}${mm}${dd}-${String(seq).padStart(6, '0')}`;
+          const orderType = b % 5 === 0 ? 'TAKEAWAY' : b % 12 === 0 ? 'DELIVERY' : 'DINE_IN';
+          const tokenNumber = orderType === 'TAKEAWAY' ? `TK-${String(b).padStart(4, '0')}` : null;
+          const tableId =
+            orderType === 'DINE_IN' && tables.length > 0 ? tables[(b + dayOffset) % tables.length].id : null;
+          const waiter = waiters[(b + dayOffset) % waiters.length];
+          const hour = 8 + (b % 14);
+          const min = b % 60;
+          const ts = `${ymd}T${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')}:10.000Z`;
+
+          const itemCount = 1 + (b % 3);
+          let subtotal = 0;
+          let tax = 0;
+          const pendingItems: Array<{
+            id: string;
+            miId: string;
+            name: string;
+            nameTa: string;
+            price: number;
+            taxBps: number;
+            qty: number;
+          }> = [];
+
+          for (let k = 0; k < itemCount; k++) {
+            const mi = menuItems[(b + k * 3 + dayOffset) % menuItems.length];
+            const qty = 1 + ((b + k) % 2);
+            totalDishes += qty;
+            const lineSub = mi.price_cents * qty;
+            subtotal += lineSub;
+            tax += Math.round((lineSub * mi.tax_rate_bps) / 10000);
+            pendingItems.push({
+              id: `sim_oi_${batchTag}_${dayOffset}_${b}_${k}`,
+              miId: mi.id,
+              name: mi.name,
+              nameTa: mi.name_ta || '',
+              price: mi.price_cents,
+              taxBps: mi.tax_rate_bps,
+              qty,
+            });
+          }
+
+          const pkg = orderType === 'TAKEAWAY' ? 1000 : 0;
+          const total = subtotal + tax + pkg;
+          totalRevenueCents += total;
+
+          insOrder.run(
+            orderId,
+            billNumber,
+            tokenNumber,
+            tableId,
+            orderType,
+            subtotal,
+            tax,
+            pkg,
+            total,
+            waiter.id,
+            `sim_idem_${orderId}`,
+            ts,
+            ts,
+            ts,
+            ts,
+            ts
+          );
+          for (const pi of pendingItems) {
+            insItem.run(pi.id, orderId, pi.miId, pi.name, pi.nameTa, pi.price, pi.taxBps, pi.qty, ts);
+          }
+          const method = payMethods[(b + dayOffset) % payMethods.length];
+          insPay.run(`sim_pay_${orderId}`, orderId, method, total, `${method}-SIM-${seq}`, ts);
+        }
+
+        for (let e = 0; e < 2; e++) {
+          const cat = expCategories[(dayOffset + e) % expCategories.length];
+          insExp.run(
+            `sim_exp_${batchTag}_${dayOffset}_${e}`,
+            `${cat} (Sim Day ${numDays - dayOffset})`,
+            cat,
+            150000 + e * 50000,
+            e === 0 ? 'CASH' : 'UPI',
+            ymd,
+            `${ymd}T09:00:00.000Z`
+          );
+        }
+      }
+
+      db.prepare(
+        `INSERT INTO bill_counters (counter_key, last_seq) VALUES (?, ?)
+         ON CONFLICT(counter_key) DO UPDATE SET last_seq = excluded.last_seq`
+      ).run(`BILL-${curYy}`, seq);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Simulation failed' });
+      return;
+    }
+
+    res.status(201).json({
+      createdBills: numDays * perDay,
+      totalDishes,
+      totalRevenueCents,
+      waitersUsed: waiters.length,
+      durationMs: Date.now() - startedAt,
+    });
   });
 
   return router;

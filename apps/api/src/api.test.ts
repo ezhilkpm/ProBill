@@ -299,5 +299,9 @@ describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
     assert.ok(idTpls.length >= 10);
     const { templates: updatedTpls } = await client.setDefaultIdCardTemplate(idTpls[1].id);
     assert.equal(updatedTpls.find((t) => t.id === idTpls[1].id)?.isDefault, true);
+
+    const simRes = await client.runBulkSimulation({ days: 2, billsPerDay: 5, waitersCount: 5 });
+    assert.equal(simRes.createdBills, 10);
+    assert.equal(simRes.waitersUsed, 5);
   });
 });

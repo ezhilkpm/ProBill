@@ -989,4 +989,21 @@ export class RestaurantApiClient {
       body: JSON.stringify({ prompt }),
     });
   }
+
+  runBulkSimulation(input: {
+    days?: number;
+    billsPerDay?: number;
+    waitersCount?: number;
+  }): Promise<{
+    createdBills: number;
+    totalDishes: number;
+    totalRevenueCents: number;
+    waitersUsed: number;
+    durationMs: number;
+  }> {
+    return this.request('/admin/system/simulate-bulk', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
 }

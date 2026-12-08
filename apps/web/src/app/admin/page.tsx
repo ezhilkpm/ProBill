@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { BulkAndOcrPanel } from '@/components/BulkAndOcrPanel';
 import { TvAdsManager } from '@/components/TvAdsManager';
 import { StaffIdCardStudio } from '@/components/StaffIdCardStudio';
+import { LiveSimulationPanel } from '@/components/LiveSimulationPanel';
 import {
   formatCurrency,
   type AdminConfig,
@@ -33,7 +34,7 @@ import {
 import { PrintableReceipt } from '@/components/PrintableReceipt';
 import { usePosStore } from '@/lib/store';
 
-type AdminTab = 'setup' | 'menu' | 'tables' | 'kitchens' | 'payments' | 'coupons' | 'bill' | 'staff' | 'activity' | 'mobile' | 'tv' | 'backup';
+type AdminTab = 'setup' | 'menu' | 'tables' | 'kitchens' | 'payments' | 'coupons' | 'bill' | 'staff' | 'activity' | 'mobile' | 'tv' | 'simulation' | 'backup';
 
 function readImageAsDataUrl(file: File, maxDim = 512): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -467,6 +468,7 @@ export default function AdminPage() {
         {tabBtn('bill', '🖨️ Bill Print Words & Details')}
         {tabBtn('staff', '👥 User Database & Payroll')}
         {tabBtn('tv', '📺 TV Ads & Displays')}
+        {tabBtn('simulation', '🧪 Live Simulation')}
         {tabBtn('activity', '📊 Staff Activity & Efficiency')}
         {tabBtn('mobile', '📱 Mobile App & Export')}
         {tabBtn('backup', '🛡️ Backup & Self-Diagnosis')}
@@ -2745,6 +2747,8 @@ export default function AdminPage() {
       )}
 
       {tab === 'tv' && <TvAdsManager />}
+
+      {tab === 'simulation' && <LiveSimulationPanel onUpdated={loadAll} />}
 
       {tab === 'backup' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
