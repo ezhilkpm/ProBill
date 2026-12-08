@@ -8,6 +8,7 @@ import type {
   IdCardTemplate,
   KitchenStation,
   MenuItem,
+  PaymentMethod,
   PaymentOption,
   StaffPayrollRecord,
   StaffRole,
@@ -16,6 +17,9 @@ import type {
   TvDevice,
   TvMediaType,
   TvResolution,
+  VendorRecord,
+  VendorTransaction,
+  VendorTxType,
 } from '@amazon-model/shared';
 import { hashPassword, verifyToken } from '../auth.js';
 import { createSystemRouter } from './system.js';
@@ -109,6 +113,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
       printer_auto_cut?: number;
       printer_cash_drawer?: number;
       printer_paper_width_mm?: number;
+      stock_min_days?: number;
+      stock_max_days?: number;
     };
 
     res.json({
@@ -153,6 +159,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
         setupCompleted: Boolean(bs.setup_completed),
         enableStaffAlertTone: bs.enable_staff_alert_tone !== 0,
         enableStaffVibration: bs.enable_staff_vibration !== 0,
+        stockMinDays: Number((bs as { stock_min_days?: number }).stock_min_days ?? 1),
+        stockMaxDays: Number((bs as { stock_max_days?: number }).stock_max_days ?? 10),
         serviceMode: bs.service_mode || 'WAITER_COLLECT',
         printerMode: bs.printer_mode || 'OS_BROWSER',
         printerIp: bs.printer_ip || '',
@@ -226,6 +234,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
       printer_auto_cut?: number;
       printer_cash_drawer?: number;
       printer_paper_width_mm?: number;
+      stock_min_days?: number;
+      stock_max_days?: number;
     };
 
     const next: BillSettings = {
@@ -262,6 +272,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
       printerAutoCut: body.printerAutoCut ?? (current.printer_auto_cut !== 0),
       printerCashDrawer: body.printerCashDrawer ?? Boolean(current.printer_cash_drawer),
       printerPaperWidthMm: body.printerPaperWidthMm ?? (current.printer_paper_width_mm === 58 ? 58 : 80),
+      stockMinDays: body.stockMinDays ?? Number(current.stock_min_days ?? 1),
+      stockMaxDays: body.stockMaxDays ?? Number(current.stock_max_days ?? 10),
     };
 
     db.prepare(
@@ -275,7 +287,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
            phone = ?, map_location = ?, web_logo_url = ?, app_logo_url = ?, background_logo_url = ?, setup_completed = ?,
            enable_staff_alert_tone = ?, enable_staff_vibration = ?, service_mode = ?,
            printer_mode = ?, printer_ip = ?, printer_port = ?, printer_name = ?,
-           printer_auto_cut = ?, printer_cash_drawer = ?, printer_paper_width_mm = ?
+           printer_auto_cut = ?, printer_cash_drawer = ?, printer_paper_width_mm = ?,
+           stock_min_days = ?, stock_max_days = ?
        WHERE id = 'default'`
     ).run(
       next.restaurantName,
@@ -310,7 +323,9 @@ export function createAdminRouter(db: DatabaseSync): Router {
       (next.printerName || '').trim(),
       next.printerAutoCut !== false ? 1 : 0,
       next.printerCashDrawer ? 1 : 0,
-      next.printerPaperWidthMm === 58 ? 58 : 80
+      next.printerPaperWidthMm === 58 ? 58 : 80,
+      Math.max(1, Math.round(Number(next.stockMinDays || 1))),
+      Math.max(1, Math.round(Number(next.stockMaxDays || 10)))
     );
 
     res.json({ billSettings: next });
@@ -1934,6 +1949,222 @@ export function createAdminRouter(db: DatabaseSync): Router {
        VALUES (?, ?, ?, ?, ?, ?, ?, 0)`
     ).run(tpl.id, tpl.name, tpl.bgGradient, tpl.accentColor, tpl.textColor, tpl.badgeLabel, tpl.layout);
     res.status(201).json({ template: tpl });
+  });
+
+  // ==================== VENDORS & PURCHASE / ADVANCE / BORROW / PAID LEDGER ====================
+  function hydrateVendor(v: {
+    id: string;
+    name: string;
+    contact_person: string;
+    phone: string;
+    alt_phone: string;
+    email: string;
+    address: string;
+    gstin: string;
+    category: string;
+    payment_terms: string;
+    upi_or_bank: string;
+    notes: string;
+    is_active: number;
+    created_at: string;
+  }): VendorRecord {
+    const sums = db
+      .prepare(
+        `SELECT tx_type, COALESCE(SUM(amount_cents), 0) as total
+         FROM vendor_transactions
+         WHERE vendor_id = ?
+         GROUP BY tx_type`
+      )
+      .all(v.id) as Array<{ tx_type: VendorTxType; total: number }>;
+    const map = new Map(sums.map((s) => [s.tx_type, Number(s.total || 0)]));
+    const totalPurchasedCents = map.get('PURCHASE') || 0;
+    const totalPaidCents = map.get('PAYMENT') || 0;
+    const totalAdvanceCents = map.get('ADVANCE') || 0;
+    const totalBorrowedCents = map.get('BORROW') || 0;
+    const netBalanceCents = totalPurchasedCents + totalBorrowedCents - totalPaidCents - totalAdvanceCents;
+
+    return {
+      id: v.id,
+      name: v.name,
+      contactPerson: v.contact_person || '',
+      phone: v.phone || '',
+      altPhone: v.alt_phone || '',
+      email: v.email || '',
+      address: v.address || '',
+      gstin: v.gstin || '',
+      category: v.category || 'General',
+      paymentTerms: v.payment_terms || 'Cash / UPI',
+      upiOrBank: v.upi_or_bank || '',
+      notes: v.notes || '',
+      isActive: Boolean(v.is_active),
+      totalPurchasedCents,
+      totalPaidCents,
+      totalAdvanceCents,
+      totalBorrowedCents,
+      netBalanceCents,
+      createdAt: v.created_at,
+    };
+  }
+
+  router.get('/vendors', (_req, res) => {
+    const rows = db.prepare('SELECT * FROM vendors ORDER BY name ASC').all() as Array<
+      Parameters<typeof hydrateVendor>[0]
+    >;
+    res.json({ vendors: rows.map(hydrateVendor) });
+  });
+
+  router.post('/vendors', (req, res) => {
+    const b = req.body as Partial<VendorRecord>;
+    if (!b.name?.trim()) {
+      res.status(400).json({ error: 'Vendor name is required' });
+      return;
+    }
+    const id = `vnd_${crypto.randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO vendors (id, name, contact_person, phone, alt_phone, email, address, gstin, category, payment_terms, upi_or_bank, notes, is_active, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+    ).run(
+      id,
+      b.name.trim(),
+      (b.contactPerson || '').trim(),
+      (b.phone || '').trim(),
+      (b.altPhone || '').trim(),
+      (b.email || '').trim(),
+      (b.address || '').trim(),
+      (b.gstin || '').trim(),
+      (b.category || 'General').trim(),
+      (b.paymentTerms || 'Cash / UPI').trim(),
+      (b.upiOrBank || '').trim(),
+      (b.notes || '').trim(),
+      now
+    );
+    const created = db.prepare('SELECT * FROM vendors WHERE id = ?').get(id) as Parameters<typeof hydrateVendor>[0];
+    res.status(201).json({ vendor: hydrateVendor(created) });
+  });
+
+  router.patch('/vendors/:id', (req, res) => {
+    const id = String(req.params.id);
+    const cur = db.prepare('SELECT * FROM vendors WHERE id = ?').get(id) as
+      | Parameters<typeof hydrateVendor>[0]
+      | undefined;
+    if (!cur) {
+      res.status(404).json({ error: 'Vendor not found' });
+      return;
+    }
+    const b = req.body as Partial<VendorRecord>;
+    db.prepare(
+      `UPDATE vendors
+       SET name = ?, contact_person = ?, phone = ?, alt_phone = ?, email = ?, address = ?, gstin = ?,
+           category = ?, payment_terms = ?, upi_or_bank = ?, notes = ?, is_active = ?
+       WHERE id = ?`
+    ).run(
+      b.name !== undefined ? b.name.trim() : cur.name,
+      b.contactPerson !== undefined ? b.contactPerson.trim() : cur.contact_person,
+      b.phone !== undefined ? b.phone.trim() : cur.phone,
+      b.altPhone !== undefined ? b.altPhone.trim() : cur.alt_phone,
+      b.email !== undefined ? b.email.trim() : cur.email,
+      b.address !== undefined ? b.address.trim() : cur.address,
+      b.gstin !== undefined ? b.gstin.trim() : cur.gstin,
+      b.category !== undefined ? b.category.trim() : cur.category,
+      b.paymentTerms !== undefined ? b.paymentTerms.trim() : cur.payment_terms,
+      b.upiOrBank !== undefined ? b.upiOrBank.trim() : cur.upi_or_bank,
+      b.notes !== undefined ? b.notes.trim() : cur.notes,
+      b.isActive !== undefined ? (b.isActive ? 1 : 0) : cur.is_active,
+      id
+    );
+    const updated = db.prepare('SELECT * FROM vendors WHERE id = ?').get(id) as Parameters<typeof hydrateVendor>[0];
+    res.json({ vendor: hydrateVendor(updated) });
+  });
+
+  router.delete('/vendors/:id', (req, res) => {
+    const id = String(req.params.id);
+    const del = db.prepare('DELETE FROM vendors WHERE id = ?').run(id);
+    res.json({ deleted: del.changes > 0 });
+  });
+
+  router.get('/vendors/:id/transactions', (req, res) => {
+    const vendorId = String(req.params.id);
+    const rows = db
+      .prepare('SELECT * FROM vendor_transactions WHERE vendor_id = ? ORDER BY tx_date DESC, created_at DESC')
+      .all(vendorId) as Array<{
+      id: string;
+      vendor_id: string;
+      tx_type: VendorTxType;
+      amount_cents: number;
+      payment_method: PaymentMethod;
+      reference: string;
+      notes: string;
+      tx_date: string;
+      created_by: string;
+      created_at: string;
+    }>;
+    res.json({
+      transactions: rows.map((r) => ({
+        id: r.id,
+        vendorId: r.vendor_id,
+        txType: r.tx_type,
+        amountCents: r.amount_cents,
+        paymentMethod: r.payment_method,
+        reference: r.reference,
+        notes: r.notes,
+        txDate: r.tx_date,
+        createdBy: r.created_by,
+        createdAt: r.created_at,
+      } satisfies VendorTransaction)),
+    });
+  });
+
+  router.post('/vendors/:id/transactions', (req, res) => {
+    const vendorId = String(req.params.id);
+    const vendorRow = db.prepare('SELECT * FROM vendors WHERE id = ?').get(vendorId) as
+      | Parameters<typeof hydrateVendor>[0]
+      | undefined;
+    if (!vendorRow) {
+      res.status(404).json({ error: 'Vendor not found' });
+      return;
+    }
+    const { txType, amountCents, paymentMethod, reference, notes, txDate } = req.body as {
+      txType?: VendorTxType;
+      amountCents?: number;
+      paymentMethod?: PaymentMethod;
+      reference?: string;
+      notes?: string;
+      txDate?: string;
+    };
+    const validType: VendorTxType =
+      txType === 'PAYMENT' || txType === 'ADVANCE' || txType === 'BORROW' ? txType : 'PURCHASE';
+    const cents = Math.round(Number(amountCents || 0));
+    if (!Number.isFinite(cents) || cents <= 0) {
+      res.status(400).json({ error: 'Positive amountCents is required' });
+      return;
+    }
+    const id = `vtx_${crypto.randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+    const cleanDate = (txDate || now.slice(0, 10)).slice(0, 10);
+    const method: PaymentMethod =
+      paymentMethod === 'UPI' || paymentMethod === 'CARD' || paymentMethod === 'ONLINE' ? paymentMethod : 'CASH';
+
+    db.prepare(
+      `INSERT INTO vendor_transactions (id, vendor_id, tx_type, amount_cents, payment_method, reference, notes, tx_date, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Admin', ?)`
+    ).run(id, vendorId, validType, cents, method, (reference || '').trim(), (notes || '').trim(), cleanDate, now);
+
+    res.status(201).json({
+      transaction: {
+        id,
+        vendorId,
+        txType: validType,
+        amountCents: cents,
+        paymentMethod: method,
+        reference: (reference || '').trim(),
+        notes: (notes || '').trim(),
+        txDate: cleanDate,
+        createdBy: 'Admin',
+        createdAt: now,
+      } satisfies VendorTransaction,
+      vendor: hydrateVendor(vendorRow),
+    });
   });
 
   router.use('/system', createSystemRouter(db));

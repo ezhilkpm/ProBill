@@ -327,6 +327,36 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
       layout TEXT NOT NULL DEFAULT 'VERTICAL',
       is_default INTEGER NOT NULL DEFAULT 0
     );
+
+    CREATE TABLE IF NOT EXISTS vendors (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      contact_person TEXT NOT NULL DEFAULT '',
+      phone TEXT NOT NULL DEFAULT '',
+      alt_phone TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
+      address TEXT NOT NULL DEFAULT '',
+      gstin TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT 'General',
+      payment_terms TEXT NOT NULL DEFAULT 'Cash / UPI',
+      upi_or_bank TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS vendor_transactions (
+      id TEXT PRIMARY KEY,
+      vendor_id TEXT NOT NULL REFERENCES vendors(id) ON DELETE CASCADE,
+      tx_type TEXT NOT NULL,
+      amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
+      payment_method TEXT NOT NULL DEFAULT 'CASH',
+      reference TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      tx_date TEXT NOT NULL,
+      created_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
   `);
 
   // Safe migrations for existing DBs
@@ -353,6 +383,8 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
     "ALTER TABLE bill_settings ADD COLUMN card_terminal_mode TEXT NOT NULL DEFAULT 'STANDALONE';",
     'ALTER TABLE bill_settings ADD COLUMN card_require_ref INTEGER NOT NULL DEFAULT 0;',
     "ALTER TABLE bill_settings ADD COLUMN phone TEXT NOT NULL DEFAULT '';",
+    'ALTER TABLE bill_settings ADD COLUMN stock_min_days INTEGER NOT NULL DEFAULT 1;',
+    'ALTER TABLE bill_settings ADD COLUMN stock_max_days INTEGER NOT NULL DEFAULT 10;',
     "ALTER TABLE bill_settings ADD COLUMN map_location TEXT NOT NULL DEFAULT '';",
     "ALTER TABLE bill_settings ADD COLUMN web_logo_url TEXT NOT NULL DEFAULT '';",
     "ALTER TABLE bill_settings ADD COLUMN app_logo_url TEXT NOT NULL DEFAULT '';",

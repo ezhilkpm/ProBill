@@ -262,15 +262,59 @@ export function createStockRouter(db: DatabaseSync): Router {
       created_at: string;
     }[];
 
-    const ingredients: StockIngredient[] = ings.map((i) => ({
-      id: i.id,
-      name: i.name,
-      unit: i.unit,
-      currentQty: i.current_qty,
-      minStockQty: i.min_stock_qty,
-      costPerUnitCents: i.cost_per_unit_cents,
-      isLowStock: i.current_qty <= i.min_stock_qty,
-    }));
+    const bs = db
+      .prepare('SELECT stock_min_days, stock_max_days FROM bill_settings WHERE id = ?')
+      .get('default') as { stock_min_days?: number; stock_max_days?: number } | undefined;
+    const minDays = Math.max(1, Number(bs?.stock_min_days ?? 1));
+    const maxDays = Math.max(minDays, Number(bs?.stock_max_days ?? 10));
+    const today = new Date().toISOString().slice(0, 10);
+
+    const plannedRows = db
+      .prepare(
+        `SELECT mii.ingredient_id, COALESCE(SUM(dmp.target_portions * mii.qty_per_portion), 0) as planned_daily
+         FROM daily_make_plan dmp
+         JOIN menu_item_ingredients mii ON mii.menu_item_id = dmp.menu_item_id
+         WHERE dmp.plan_date = ?
+         GROUP BY mii.ingredient_id`
+      )
+      .all(today) as Array<{ ingredient_id: string; planned_daily: number }>;
+    const plannedMap = new Map(plannedRows.map((r) => [r.ingredient_id, Number(r.planned_daily || 0)]));
+
+    const since7d = new Date(Date.now() - 7 * 86400000).toISOString();
+    const avgConsumeRows = db
+      .prepare(
+        `SELECT ingredient_id, COALESCE(SUM(ABS(qty_delta)) / 7.0, 0) as avg_daily
+         FROM stock_movements
+         WHERE movement_type = 'CONSUME' AND created_at >= ?
+         GROUP BY ingredient_id`
+      )
+      .all(since7d) as Array<{ ingredient_id: string; avg_daily: number }>;
+    const consumeMap = new Map(avgConsumeRows.map((r) => [r.ingredient_id, Number(r.avg_daily || 0)]));
+
+    const ingredients: StockIngredient[] = ings.map((i) => {
+      const dailyUsageQty = Math.round(Math.max(plannedMap.get(i.id) || 0, consumeMap.get(i.id) || 0) * 100) / 100;
+      const autoMinQty = dailyUsageQty > 0 ? Math.round(dailyUsageQty * minDays * 100) / 100 : i.min_stock_qty;
+      const autoMaxQty =
+        dailyUsageQty > 0
+          ? Math.round(dailyUsageQty * maxDays * 100) / 100
+          : Math.round(i.min_stock_qty * maxDays * 100) / 100;
+      const isLowStock = i.current_qty <= autoMinQty;
+      const recommendedRestockQty = isLowStock ? Math.max(0, Math.round((autoMaxQty - i.current_qty) * 100) / 100) : 0;
+
+      return {
+        id: i.id,
+        name: i.name,
+        unit: i.unit,
+        currentQty: i.current_qty,
+        minStockQty: i.min_stock_qty,
+        costPerUnitCents: i.cost_per_unit_cents,
+        isLowStock,
+        dailyUsageQty,
+        autoMinQty,
+        autoMaxQty,
+        recommendedRestockQty,
+      };
+    });
 
     const movements: StockMovement[] = moves.map((m) => ({
       id: m.id,

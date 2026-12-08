@@ -36,6 +36,9 @@ import type {
   TvDevice,
   TvMediaType,
   TvResolution,
+  VendorRecord,
+  VendorTransaction,
+  VendorTxType,
 } from './types.js';
 
 export interface ApiClientConfig {
@@ -1005,5 +1008,67 @@ export class RestaurantApiClient {
       method: 'POST',
       body: JSON.stringify(input),
     });
+  }
+
+  getVendors(): Promise<{ vendors: VendorRecord[] }> {
+    return this.request<{ vendors: VendorRecord[] }>('/admin/vendors');
+  }
+
+  createVendor(input: {
+    name: string;
+    contactPerson?: string;
+    phone?: string;
+    altPhone?: string;
+    email?: string;
+    address?: string;
+    gstin?: string;
+    category?: string;
+    paymentTerms?: string;
+    upiOrBank?: string;
+    notes?: string;
+  }): Promise<{ vendor: VendorRecord }> {
+    return this.request<{ vendor: VendorRecord }>('/admin/vendors', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  updateVendor(id: string, input: Partial<VendorRecord>): Promise<{ vendor: VendorRecord }> {
+    return this.request<{ vendor: VendorRecord }>(`/admin/vendors/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  }
+
+  deleteVendor(id: string): Promise<{ deleted: boolean }> {
+    return this.request<{ deleted: boolean }>(`/admin/vendors/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  getVendorTransactions(vendorId: string): Promise<{ transactions: VendorTransaction[] }> {
+    return this.request<{ transactions: VendorTransaction[] }>(
+      `/admin/vendors/${encodeURIComponent(vendorId)}/transactions`
+    );
+  }
+
+  createVendorTransaction(
+    vendorId: string,
+    input: {
+      txType: VendorTxType;
+      amountCents: number;
+      paymentMethod?: PaymentMethod;
+      reference?: string;
+      notes?: string;
+      txDate?: string;
+    }
+  ): Promise<{ transaction: VendorTransaction; vendor: VendorRecord }> {
+    return this.request<{ transaction: VendorTransaction; vendor: VendorRecord }>(
+      `/admin/vendors/${encodeURIComponent(vendorId)}/transactions`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
   }
 }

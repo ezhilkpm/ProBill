@@ -150,16 +150,23 @@ export default function StockPage() {
                   <tr style={{ borderBottom: '1px solid #000', textAlign: 'left' }}>
                     <th style={{ padding: 5 }}>Item to Buy</th>
                     <th style={{ padding: 5 }}>Current</th>
-                    <th style={{ padding: 5 }}>Suggested Restock Qty</th>
+                    <th style={{ padding: 5 }}>Daily Usage</th>
+                    <th style={{ padding: 5 }}>Min → Max</th>
+                    <th style={{ padding: 5 }}>Restock Qty Needed</th>
                   </tr>
                 </thead>
                 <tbody>
                   {lowStockItems.map((ing) => {
-                    const suggested = Math.max(ing.minStockQty * 2 - ing.currentQty, ing.minStockQty);
+                    const suggested =
+                      ing.recommendedRestockQty && ing.recommendedRestockQty > 0
+                        ? ing.recommendedRestockQty
+                        : Math.max(ing.minStockQty * 2 - ing.currentQty, ing.minStockQty);
                     return (
                       <tr key={ing.id} style={{ borderBottom: '1px solid #ddd' }}>
                         <td style={{ padding: 5, fontWeight: 700 }}>{ing.name}</td>
                         <td style={{ padding: 5 }}>{ing.currentQty} {ing.unit}</td>
+                        <td style={{ padding: 5 }}>{ing.dailyUsageQty ?? 0} {ing.unit}/day</td>
+                        <td style={{ padding: 5 }}>{ing.autoMinQty ?? ing.minStockQty} → {ing.autoMaxQty ?? ing.minStockQty * 10} {ing.unit}</td>
                         <td style={{ padding: 5, fontWeight: 700 }}>{suggested} {ing.unit}</td>
                       </tr>
                     );

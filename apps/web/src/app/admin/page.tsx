@@ -5,6 +5,7 @@ import { BulkAndOcrPanel } from '@/components/BulkAndOcrPanel';
 import { TvAdsManager } from '@/components/TvAdsManager';
 import { StaffIdCardStudio } from '@/components/StaffIdCardStudio';
 import { LiveSimulationPanel } from '@/components/LiveSimulationPanel';
+import { VendorsManager } from '@/components/VendorsManager';
 import {
   formatCurrency,
   type AdminConfig,
@@ -34,7 +35,7 @@ import {
 import { PrintableReceipt } from '@/components/PrintableReceipt';
 import { usePosStore } from '@/lib/store';
 
-type AdminTab = 'setup' | 'menu' | 'tables' | 'kitchens' | 'payments' | 'coupons' | 'bill' | 'staff' | 'activity' | 'mobile' | 'tv' | 'simulation' | 'backup';
+type AdminTab = 'setup' | 'menu' | 'tables' | 'kitchens' | 'payments' | 'coupons' | 'bill' | 'staff' | 'vendors' | 'activity' | 'mobile' | 'tv' | 'simulation' | 'backup';
 
 function readImageAsDataUrl(file: File, maxDim = 512): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -467,6 +468,7 @@ export default function AdminPage() {
         {tabBtn('coupons', '🏷️ Coupons & Discounts')}
         {tabBtn('bill', '🖨️ Bill Print Words & Details')}
         {tabBtn('staff', '👥 User Database & Payroll')}
+        {tabBtn('vendors', '🚚 Vendors & Ledger')}
         {tabBtn('tv', '📺 TV Ads & Displays')}
         {tabBtn('simulation', '🧪 Live Simulation')}
         {tabBtn('activity', '📊 Staff Activity & Efficiency')}
@@ -1980,6 +1982,26 @@ export default function AdminPage() {
                 onChange={(e) => setBillForm({ ...billForm, takeawayPackagingCents: Math.round(Number(e.target.value || 0) * 100) })}
               />
             </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ fontSize: 12, fontWeight: 700 }}>Min Stock Alert (Days)</span>
+              <input
+                className="input"
+                type="number"
+                min="1"
+                value={billForm.stockMinDays ?? 1}
+                onChange={(e) => setBillForm({ ...billForm, stockMinDays: Math.max(1, Number(e.target.value || 1)) })}
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ fontSize: 12, fontWeight: 700 }}>Restock Target / Max (Days)</span>
+              <input
+                className="input"
+                type="number"
+                min="1"
+                value={billForm.stockMaxDays ?? 10}
+                onChange={(e) => setBillForm({ ...billForm, stockMaxDays: Math.max(1, Number(e.target.value || 10)) })}
+              />
+            </label>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 6 }}>
@@ -2747,6 +2769,8 @@ export default function AdminPage() {
       )}
 
       {tab === 'tv' && <TvAdsManager />}
+
+      {tab === 'vendors' && <VendorsManager />}
 
       {tab === 'simulation' && <LiveSimulationPanel onUpdated={loadAll} />}
 

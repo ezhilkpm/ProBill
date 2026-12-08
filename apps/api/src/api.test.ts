@@ -303,5 +303,27 @@ describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
     const simRes = await client.runBulkSimulation({ days: 2, billsPerDay: 5, waitersCount: 5 });
     assert.equal(simRes.createdBills, 10);
     assert.equal(simRes.waitersUsed, 5);
+
+    // Auto-deducted stock movements on sale + Days-based restock fields
+    const afterSaleStock = await client.getStock();
+    assert.ok(afterSaleStock.movements.some((m) => m.movementType === 'CONSUME'));
+    assert.ok(typeof afterSaleStock.ingredients[0].autoMaxQty === 'number');
+
+    // Vendor Management + Purchase / Advance / Borrow / Paid Balance
+    const { vendor: vnd } = await client.createVendor({
+      name: 'Fresh Farm Suppliers',
+      contactPerson: 'Ramesh',
+      phone: '9876543210',
+      category: 'Groceries & Vegetables',
+    });
+    await client.createVendorTransaction(vnd.id, { txType: 'PURCHASE', amountCents: 100000 });
+    await client.createVendorTransaction(vnd.id, { txType: 'ADVANCE', amountCents: 20000 });
+    await client.createVendorTransaction(vnd.id, { txType: 'BORROW', amountCents: 10000 });
+    const payTxRes = await client.createVendorTransaction(vnd.id, { txType: 'PAYMENT', amountCents: 30000 });
+    assert.equal(payTxRes.vendor.netBalanceCents, 60000);
+    const { vendor: editedVnd } = await client.updateVendor(vnd.id, { paymentTerms: 'Weekly 7d' });
+    assert.equal(editedVnd.paymentTerms, 'Weekly 7d');
+    const delVnd = await client.deleteVendor(vnd.id);
+    assert.equal(delVnd.deleted, true);
   });
 });

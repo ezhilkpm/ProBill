@@ -207,6 +207,8 @@ export interface BillSettings {
   printerAutoCut?: boolean;
   printerCashDrawer?: boolean;
   printerPaperWidthMm?: 80 | 58;
+  stockMinDays?: number;
+  stockMaxDays?: number;
 }
 
 export interface KitchenStation {
@@ -362,6 +364,10 @@ export interface StockIngredient {
   minStockQty: number;
   costPerUnitCents: number;
   isLowStock: boolean;
+  dailyUsageQty?: number;
+  autoMinQty?: number;
+  autoMaxQty?: number;
+  recommendedRestockQty?: number;
 }
 
 export interface StockMovement {
@@ -599,4 +605,41 @@ export interface IdCardTemplate {
   badgeLabel: string;
   layout: 'VERTICAL' | 'HORIZONTAL';
   isDefault: boolean;
+}
+
+export type VendorTxType = 'PURCHASE' | 'PAYMENT' | 'ADVANCE' | 'BORROW';
+
+export interface VendorRecord {
+  id: string;
+  name: string;
+  contactPerson: string;
+  phone: string;
+  altPhone: string;
+  email: string;
+  address: string;
+  gstin: string;
+  category: string;
+  paymentTerms: string;
+  upiOrBank: string;
+  notes: string;
+  isActive: boolean;
+  totalPurchasedCents: number;
+  totalPaidCents: number;
+  totalAdvanceCents: number;
+  totalBorrowedCents: number;
+  netBalanceCents: number; // positive = we owe vendor; negative = vendor holds our advance
+  createdAt: string;
+}
+
+export interface VendorTransaction {
+  id: string;
+  vendorId: string;
+  txType: VendorTxType;
+  amountCents: number;
+  paymentMethod: PaymentMethod;
+  reference: string;
+  notes: string;
+  txDate: string;
+  createdBy: string;
+  createdAt: string;
 }

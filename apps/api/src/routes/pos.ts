@@ -1041,6 +1041,37 @@ export function createPosRouter(db: DatabaseSync): Router {
         );
       }
 
+      // Auto-deduct mapped recipe ingredients from stock on sale
+      const soldIngs = db
+        .prepare(
+          `SELECT mii.ingredient_id, SUM(mii.qty_per_portion * oi.quantity) as total_deduct
+           FROM order_items oi
+           JOIN menu_item_ingredients mii ON mii.menu_item_id = oi.menu_item_id
+           WHERE oi.order_id = ?
+           GROUP BY mii.ingredient_id`
+        )
+        .all(orderId) as Array<{ ingredient_id: string; total_deduct: number }>;
+
+      const deductIngStmt = db.prepare(
+        'UPDATE ingredients SET current_qty = MAX(0, current_qty - ?) WHERE id = ?'
+      );
+      const insertConsumeStmt = db.prepare(
+        'INSERT INTO stock_movements (id, ingredient_id, movement_type, qty_delta, notes, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+      );
+      for (const si of soldIngs) {
+        if (si.total_deduct > 0) {
+          deductIngStmt.run(si.total_deduct, si.ingredient_id);
+          insertConsumeStmt.run(
+            `sm_${crypto.randomUUID().slice(0, 8)}`,
+            si.ingredient_id,
+            'CONSUME',
+            -si.total_deduct,
+            `Auto-deducted on sale (${orderId})`,
+            now
+          );
+        }
+      }
+
       db.exec('COMMIT');
       res.status(200).json({ order: hydrateOrder(db, orderId) });
     } catch (err) {
