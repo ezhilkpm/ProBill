@@ -201,6 +201,10 @@ describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
     assert.ok(planRes.plan.length >= 9);
     const syncRes = await client.syncStockAvailability();
     assert.ok(syncRes.plan.length >= 9);
+    await client.updateDailyMakeTarget('mi_1', { targetPortions: 500 });
+    const pushRes = await client.pushDailyPlanToRestock();
+    assert.ok(pushRes.pushedCount >= 1);
+    assert.ok(pushRes.items.length >= 1);
 
     // Database Backup, Self-Diagnosis, Download & Safe Restore
     const { backup } = await client.createBackup('DB');

@@ -35,6 +35,8 @@ export default function StockPage() {
   const [plan, setPlan] = useState<DailyMakePlanRow[]>([]);
   const [planDate, setPlanDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [msg, setMsg] = useState<string | null>(null);
+  const [aiBusyId, setAiBusyId] = useState<string | null>(null);
+  const [pushingRestock, setPushingRestock] = useState(false);
 
   // Add Ingredient form (Indian market sale types)
   const [newName, setNewName] = useState('');
@@ -470,84 +472,287 @@ export default function StockPage() {
           </div>
         )}
 
-        {tab === 'plan' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <strong>Plan Date:</strong>
-                <input type="date" className="input" style={{ width: 'auto' }} value={planDate} onChange={(e) => setPlanDate(e.target.value)} />
-              </div>
-              <button
-                onClick={async () => {
-                  const res = await api.syncStockAvailability();
-                  await loadAll();
-                  notify(`Synced menu availability (${res.updatedCount} item(s) updated from Stock)!`);
-                }}
-                className="btn btn-primary"
-              >
-                🔄 Sync Available / Out-of-Stock to Menu
-              </button>
-            </div>
+        {tab === 'plan' && (() => {
+          const consolidatedMap = new Map<
+            string,
+            {
+              ingredientId: string;
+              name: string;
+              unit: string;
+              requiredQty: number;
+              currentQty: number;
+              dishes: string[];
+            }
+          >();
+          for (const row of plan) {
+            if (row.targetPortions <= 0) continue;
+            for (const ing of row.ingredients) {
+              const reqQty = row.targetPortions * ing.qtyPerPortion;
+              const existing = consolidatedMap.get(ing.ingredientId);
+              const dishLabel = `${row.menuItemName} (${row.targetPortions})`;
+              if (existing) {
+                existing.requiredQty += reqQty;
+                if (!existing.dishes.includes(dishLabel)) existing.dishes.push(dishLabel);
+              } else {
+                consolidatedMap.set(ing.ingredientId, {
+                  ingredientId: ing.ingredientId,
+                  name: ing.ingredientName,
+                  unit: ing.unit,
+                  requiredQty: reqQty,
+                  currentQty: ing.currentStockQty,
+                  dishes: [dishLabel],
+                });
+              }
+            }
+          }
+          const consolidated = Array.from(consolidatedMap.values())
+            .map((item) => ({
+              ...item,
+              requiredQty: Number(item.requiredQty.toFixed(2)),
+              shortageQty: Math.max(0, Number((item.requiredQty - item.currentQty).toFixed(2))),
+            }))
+            .sort((a, b) => b.shortageQty - a.shortageQty || a.name.localeCompare(b.name));
+          const plannedDishCount = plan.filter((r) => r.targetPortions > 0).length;
+          const shortageCount = consolidated.filter((c) => c.shortageQty > 0).length;
 
-            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {plan.map((row) => (
-                <div
-                  key={row.menuItemId}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    borderBottom: '1px solid #eee',
-                    paddingBottom: 10,
-                    gap: 12,
-                    flexWrap: 'wrap',
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <strong>Plan Date:</strong>
+                  <input type="date" className="input" style={{ width: 'auto' }} value={planDate} onChange={(e) => setPlanDate(e.target.value)} />
+                </div>
+                <button
+                  onClick={async () => {
+                    const res = await api.syncStockAvailability();
+                    await loadAll();
+                    notify(`Synced menu availability (${res.updatedCount} item(s) updated from Stock)!`);
                   }}
+                  className="btn btn-primary"
                 >
-                  <div style={{ flex: 1, minWidth: 200 }}>
-                    <div style={{ fontWeight: 800, fontSize: 15 }}>
-                      {row.menuItemName}{' '}
-                      <span
-                        style={{
-                          fontSize: 12,
-                          color:
-                            row.calculatedStatus === 'OUT_OF_STOCK'
-                              ? '#b12704'
-                              : row.calculatedStatus === 'LOW_STOCK'
-                                ? '#b76e00'
-                                : '#007600',
-                        }}
-                      >
-                        [{row.calculatedStatus}]
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
-                      Max Makeable from Stock: <strong>{row.maxMakeablePortions} portions</strong> · Menu Status:{' '}
-                      <strong>{row.isAvailable ? 'AVAILABLE' : 'OUT OF STOCK'}</strong>
-                    </div>
-                  </div>
+                  🔄 Sync Available / Out-of-Stock to Menu
+                </button>
+              </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ fontSize: 13 }}>Target Portions:</span>
-                    <input
-                      type="number"
-                      min="0"
-                      className="input"
-                      style={{ width: 85, padding: '4px 8px' }}
-                      defaultValue={row.targetPortions}
-                      onBlur={async (e) => {
-                        const val = Number(e.target.value || 0);
-                        if (val !== row.targetPortions) {
-                          await api.updateDailyMakeTarget(row.menuItemId, { date: planDate, targetPortions: val });
-                          await loadAll();
-                        }
-                      }}
-                    />
+              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <div>
+                    <strong style={{ fontSize: 15 }}>📋 Planned Dishes & Target Portions</strong>
+                    <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                      Enter target portions (e.g. 65 Briyani) to calculate whole ingredient requirements and validate against stock.
+                    </div>
                   </div>
                 </div>
-              ))}
+
+                {plan.map((row) => (
+                  <div
+                    key={row.menuItemId}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      borderBottom: '1px solid #eee',
+                      paddingBottom: 12,
+                      gap: 8,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 12,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 200 }}>
+                        <div style={{ fontWeight: 800, fontSize: 15 }}>
+                          {row.menuItemName}{' '}
+                          <span
+                            style={{
+                              fontSize: 12,
+                              color:
+                                row.calculatedStatus === 'OUT_OF_STOCK'
+                                  ? '#b12704'
+                                  : row.calculatedStatus === 'LOW_STOCK'
+                                    ? '#b76e00'
+                                    : '#007600',
+                            }}
+                          >
+                            [{row.calculatedStatus}]
+                          </span>
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                          Max Makeable from Stock: <strong>{row.maxMakeablePortions} portions</strong> · Menu Status:{' '}
+                          <strong>{row.isAvailable ? 'AVAILABLE' : 'OUT OF STOCK'}</strong>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          disabled={aiBusyId === row.menuItemId}
+                          className="btn btn-secondary"
+                          style={{ fontSize: 12 }}
+                          onClick={async () => {
+                            setAiBusyId(row.menuItemId);
+                            try {
+                              const res = await api.generateAiIngredients(row.menuItemId);
+                              await loadAll();
+                              notify(`✨ Prepared ${res.ingredients.length} ingredients for ${row.menuItemName} (${res.source})`);
+                            } finally {
+                              setAiBusyId(null);
+                            }
+                          }}
+                        >
+                          {aiBusyId === row.menuItemId ? '🤖 Preparing...' : '🤖 AI Prepare Ingredients'}
+                        </button>
+                        <span style={{ fontSize: 13 }}>Target Portions:</span>
+                        <input
+                          key={`${row.menuItemId}-${row.targetPortions}`}
+                          type="number"
+                          min="0"
+                          className="input"
+                          style={{ width: 85, padding: '4px 8px' }}
+                          defaultValue={row.targetPortions}
+                          onBlur={async (e) => {
+                            const val = Number(e.target.value || 0);
+                            if (val !== row.targetPortions) {
+                              await api.updateDailyMakeTarget(row.menuItemId, { date: planDate, targetPortions: val });
+                              await loadAll();
+                            }
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    {row.ingredients.length === 0 ? (
+                      <div style={{ fontSize: 12, color: '#b76e00' }}>
+                        ⚠️ No ingredients linked yet — click <strong>🤖 AI Prepare Ingredients</strong> or add in Dish Ingredients tab.
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        {row.ingredients.map((ing) => {
+                          const reqQty = row.targetPortions * ing.qtyPerPortion;
+                          const isShortage = row.targetPortions > 0 && reqQty > ing.currentStockQty;
+                          return (
+                            <div
+                              key={ing.ingredientId}
+                              style={{
+                                fontSize: 12,
+                                padding: '4px 8px',
+                                borderRadius: 6,
+                                border: `1px solid ${isShortage ? '#f5c2c7' : '#d5d9d9'}`,
+                                background: isShortage ? '#fff5f5' : '#f7fafa',
+                                color: isShortage ? '#b12704' : '#0f1111',
+                              }}
+                            >
+                              <strong>{ing.ingredientName}</strong>: {ing.qtyPerPortion} {ing.unit}/portion
+                              {row.targetPortions > 0 && (
+                                <>
+                                  {' '}
+                                  × {row.targetPortions} = <strong>{Number(reqQty.toFixed(2))} {ing.unit}</strong>{' '}
+                                  <span style={{ color: 'var(--amz-muted)' }}>(Stock: {ing.currentStockQty})</span>
+                                </>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: 16 }}>🧮 Overall Required Ingredients ({consolidated.length})</h3>
+                    <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                      Planned Dishes: <strong>{plannedDishCount}</strong> · Shortages vs Current Stock:{' '}
+                      <strong style={{ color: shortageCount > 0 ? '#b12704' : '#007600' }}>{shortageCount}</strong>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      disabled={pushingRestock || shortageCount === 0}
+                      className="btn btn-primary"
+                      onClick={async () => {
+                        setPushingRestock(true);
+                        try {
+                          const res = await api.pushDailyPlanToRestock(planDate);
+                          await loadAll();
+                          notify(`📥 Pushed ${res.pushedCount} required ingredient(s) to Restock List!`);
+                        } finally {
+                          setPushingRestock(false);
+                        }
+                      }}
+                    >
+                      {pushingRestock ? 'Pushing...' : `📥 Push Shortages to Restock List (${shortageCount})`}
+                    </button>
+                    <button type="button" className="btn btn-secondary" onClick={() => triggerPrint('restock')}>
+                      🖨️ Print Restock List
+                    </button>
+                  </div>
+                </div>
+
+                {consolidated.length === 0 ? (
+                  <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
+                    Set Target Portions (&gt; 0) on any dish above to calculate overall required ingredients.
+                  </div>
+                ) : (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                      <thead>
+                        <tr style={{ textAlign: 'left', borderBottom: '2px solid #eee' }}>
+                          <th style={{ padding: '8px 6px' }}>Ingredient</th>
+                          <th style={{ padding: '8px 6px' }}>Planned Dishes</th>
+                          <th style={{ padding: '8px 6px' }}>Total Required</th>
+                          <th style={{ padding: '8px 6px' }}>Current Stock</th>
+                          <th style={{ padding: '8px 6px' }}>Shortage</th>
+                          <th style={{ padding: '8px 6px' }}>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {consolidated.map((item) => (
+                          <tr key={item.ingredientId} style={{ borderBottom: '1px solid #eee' }}>
+                            <td style={{ padding: '8px 6px', fontWeight: 700 }}>{item.name}</td>
+                            <td style={{ padding: '8px 6px', fontSize: 12, color: 'var(--amz-muted)' }}>
+                              {item.dishes.join(', ')}
+                            </td>
+                            <td style={{ padding: '8px 6px', fontWeight: 700 }}>
+                              {item.requiredQty} {item.unit}
+                            </td>
+                            <td style={{ padding: '8px 6px' }}>
+                              {item.currentQty} {item.unit}
+                            </td>
+                            <td style={{ padding: '8px 6px', fontWeight: 700, color: item.shortageQty > 0 ? '#b12704' : '#007600' }}>
+                              {item.shortageQty > 0 ? `${item.shortageQty} ${item.unit}` : '0'}
+                            </td>
+                            <td style={{ padding: '8px 6px' }}>
+                              <span
+                                style={{
+                                  fontSize: 11,
+                                  fontWeight: 700,
+                                  padding: '2px 8px',
+                                  borderRadius: 999,
+                                  background: item.shortageQty > 0 ? '#fff5f5' : '#e6f4ea',
+                                  color: item.shortageQty > 0 ? '#b12704' : '#007600',
+                                }}
+                              >
+                                {item.shortageQty > 0 ? 'NEED RESTOCK' : 'SUFFICIENT'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
     </>
   );

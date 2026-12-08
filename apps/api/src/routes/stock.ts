@@ -525,6 +525,62 @@ export function createStockRouter(db: DatabaseSync): Router {
     res.json({ updatedCount, plan: buildDailyPlan(db, today) });
   });
 
+  router.post('/push-plan-restock', (req, res) => {
+    const { date } = (req.body || {}) as { date?: string };
+    const planDate = date || new Date().toISOString().slice(0, 10);
+    const plan = buildDailyPlan(db, planDate);
+
+    const totals = new Map<
+      string,
+      { ingredientId: string; name: string; unit: string; requiredQty: number; currentQty: number }
+    >();
+
+    for (const row of plan) {
+      if (row.targetPortions <= 0) continue;
+      for (const ing of row.ingredients) {
+        const reqQty = row.targetPortions * ing.qtyPerPortion;
+        const existing = totals.get(ing.ingredientId);
+        if (existing) {
+          existing.requiredQty += reqQty;
+        } else {
+          totals.set(ing.ingredientId, {
+            ingredientId: ing.ingredientId,
+            name: ing.ingredientName,
+            unit: ing.unit,
+            requiredQty: reqQty,
+            currentQty: ing.currentStockQty,
+          });
+        }
+      }
+    }
+
+    const pushedItems: Array<{
+      ingredientId: string;
+      name: string;
+      unit: string;
+      requiredQty: number;
+      currentQty: number;
+      shortageQty: number;
+    }> = [];
+
+    for (const item of totals.values()) {
+      const shortageQty = Math.max(0, Number((item.requiredQty - item.currentQty).toFixed(2)));
+      if (shortageQty > 0) {
+        const targetMin = Math.ceil(item.requiredQty);
+        db.prepare(
+          'UPDATE ingredients SET min_stock_qty = MAX(min_stock_qty, ?) WHERE id = ?'
+        ).run(targetMin, item.ingredientId);
+        pushedItems.push({
+          ...item,
+          requiredQty: Number(item.requiredQty.toFixed(2)),
+          shortageQty,
+        });
+      }
+    }
+
+    res.json({ pushedCount: pushedItems.length, items: pushedItems });
+  });
+
   router.post('/bulk', (req, res) => {
     const { items } = req.body as {
       items?: Array<{

@@ -502,6 +502,23 @@ export class RestaurantApiClient {
     });
   }
 
+  pushDailyPlanToRestock(date?: string): Promise<{
+    pushedCount: number;
+    items: Array<{
+      ingredientId: string;
+      name: string;
+      unit: string;
+      requiredQty: number;
+      currentQty: number;
+      shortageQty: number;
+    }>;
+  }> {
+    return this.request('/stock/push-plan-restock', {
+      method: 'POST',
+      body: JSON.stringify({ date }),
+    });
+  }
+
   getOrders(status?: string): Promise<{ orders: RestaurantOrder[] }> {
     const qs = status ? `?status=${encodeURIComponent(status)}` : '';
     return this.request<{ orders: RestaurantOrder[] }>(`/orders${qs}`);

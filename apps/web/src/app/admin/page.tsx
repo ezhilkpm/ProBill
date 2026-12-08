@@ -898,11 +898,6 @@ export default function AdminPage() {
                       <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
                         {item.categoryName} · {item.kitchenStation || 'Main Kitchen'} · {formatCurrency(item.priceCents)} · GST {(item.taxRateBps / 100).toFixed(0)}%
                       </div>
-                      <div style={{ fontSize: 11, color: dishIngs.length > 0 ? '#007600' : '#b76e00' }}>
-                        🧂 {dishIngs.length > 0
-                          ? dishIngs.map((d) => `${d.ingredientName} (${d.qtyPerPortion}${d.unit})`).join(', ')
-                          : 'No ingredients linked yet'}
-                      </div>
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -990,53 +985,8 @@ export default function AdminPage() {
                     </div>
                   </div>
 
-                  <div style={{ borderTop: '1px solid var(--amz-border)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                      <strong style={{ fontSize: 14 }}>🥗 Ingredients / Portion ({detailIngs.length})</strong>
-                      <button
-                        type="button"
-                        disabled={aiBusyId === detailMenuItem.id}
-                        className="btn btn-primary"
-                        style={{ fontSize: 12 }}
-                        onClick={async () => {
-                          setAiBusyId(detailMenuItem.id);
-                          try {
-                            const r = await api.generateAiIngredients(detailMenuItem.id);
-                            await loadAll();
-                            notify(`✨ Prepared ${r.ingredients.length} ingredients (${r.source})`);
-                          } finally {
-                            setAiBusyId(null);
-                          }
-                        }}
-                      >
-                        {aiBusyId === detailMenuItem.id ? '🤖 Preparing...' : '✨ Generate Full Ingredients with Gemini AI'}
-                      </button>
-                    </div>
-                    {detailIngs.length === 0 ? (
-                      <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
-                        No ingredients linked yet. Click <strong>Generate Full Ingredients with Gemini AI</strong> above.
-                      </div>
-                    ) : (
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
-                        {detailIngs.map((ing) => (
-                          <div
-                            key={ing.id}
-                            style={{
-                              padding: '8px 10px',
-                              borderRadius: 8,
-                              border: '1px solid var(--amz-border)',
-                              background: '#f7fafa',
-                              fontSize: 12,
-                            }}
-                          >
-                            <div style={{ fontWeight: 700 }}>{ing.ingredientName}</div>
-                            <div style={{ color: 'var(--amz-muted)' }}>
-                              Per Portion: <strong>{ing.qtyPerPortion} {ing.unit}</strong> · In Stock: {ing.currentStockQty} {ing.unit}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                  <div style={{ borderTop: '1px solid var(--amz-border)', paddingTop: 10, fontSize: 12, color: 'var(--amz-muted)' }}>
+                    🥗 Ingredients & portions are managed in <strong>Stock → 📋 Daily Make Plan & Portions</strong>.
                   </div>
 
                   <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', borderTop: '1px solid var(--amz-border)', paddingTop: 10 }}>
@@ -1255,85 +1205,8 @@ export default function AdminPage() {
                   </label>
                 </div>
 
-                <div style={{ borderTop: '1px solid #eee', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                    <strong style={{ fontSize: 13 }}>🧂 Dish Ingredients (per 1 portion)</strong>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      style={{ fontSize: 11 }}
-                      onClick={async () => {
-                        const res = await api.aiValidateMenuItem(editingMenuItem.id, 'ingredients');
-                        await loadAll();
-                        notify(`${res.source}: ${res.report.join(' | ')}`);
-                      }}
-                    >
-                      🤖 AI Prepare Ingredients
-                    </button>
-                  </div>
-                  {(recipesMap[editingMenuItem.id] || []).length === 0 ? (
-                    <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>No ingredients added yet.</div>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                      {(recipesMap[editingMenuItem.id] || []).map((ing) => (
-                        <div key={ing.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, background: '#f7fafa', padding: '5px 8px', borderRadius: 6 }}>
-                          <span>
-                            <strong>{ing.ingredientName}</strong> — {ing.qtyPerPortion} {ing.unit}
-                          </span>
-                          <button
-                            type="button"
-                            className="btn btn-secondary"
-                            style={{ fontSize: 11, color: '#b12704', padding: '2px 8px' }}
-                            onClick={async () => {
-                              await api.deleteDishIngredient(editingMenuItem.id, ing.id);
-                              await loadAll();
-                            }}
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                    <select
-                      className="input"
-                      style={{ flex: 1, minWidth: 160 }}
-                      value={newIngId}
-                      onChange={(e) => setNewIngId(e.target.value)}
-                    >
-                      {stockIngredients.map((si) => (
-                        <option key={si.id} value={si.id}>
-                          {si.name} ({si.unit})
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      className="input"
-                      style={{ width: 90 }}
-                      type="number"
-                      min="1"
-                      placeholder="Qty"
-                      value={newIngQty}
-                      onChange={(e) => setNewIngQty(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      style={{ fontSize: 12 }}
-                      onClick={async () => {
-                        if (!newIngId) return;
-                        await api.upsertDishIngredient(editingMenuItem.id, {
-                          ingredientId: newIngId,
-                          qtyPerPortion: Math.max(1, Number(newIngQty || 100)),
-                        });
-                        await loadAll();
-                        notify('Ingredient added to dish!');
-                      }}
-                    >
-                      + Add Ingredient
-                    </button>
-                  </div>
+                <div style={{ borderTop: '1px solid #eee', paddingTop: 10, fontSize: 12, color: 'var(--amz-muted)' }}>
+                  🧂 Ingredients & portions are managed in <strong>Stock → 📋 Daily Make Plan & Portions</strong>.
                 </div>
                 <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                   <button
