@@ -30,7 +30,7 @@ export function LiveSimulationPanel({ onUpdated }: { onUpdated?: () => Promise<v
     if (liveRunning) return;
     stopRef.current = false;
     setLiveRunning(true);
-    setLiveLogs([]);
+    setLiveLogs([`[${new Date().toLocaleTimeString('en-IN')}] 🚀 Starting Live Simulation (${liveCount} orders across 5 waiters)...`]);
     setLiveStats({ completed: 0, currentStep: 'Preparing 5 Waiters, Tables & Menu...' });
 
     try {
@@ -75,56 +75,78 @@ export function LiveSimulationPanel({ onUpdated }: { onUpdated?: () => Promise<v
         }
 
         const waiter = waiters[n % Math.min(5, waiters.length)];
-        const freeTables = tables.filter((t) => t.status === 'AVAILABLE');
-        const table = freeTables[n % Math.max(1, freeTables.length)] || tables[n % tables.length];
+        const { tables: latestTables } = await api.getTables();
+        const freeTables = latestTables.filter((t) => t.status === 'AVAILABLE');
+        const table = freeTables[n % Math.max(1, freeTables.length)];
         const dish1 = availableMenu[n % availableMenu.length];
         const dish2 = availableMenu[(n + 2) % availableMenu.length];
 
-        setLiveStats({ completed: n, currentStep: `${waiter.name} → Opening ${table.tableNumber}...` });
-        const { order } = await api.createOrder({ tableId: table.id, orderType: 'DINE_IN' });
-        appendLog(`🪑 ${waiter.name} clicked Table ${table.tableNumber} → Bill ${order.billNumber}`);
+        setLiveStats({
+          completed: n,
+          currentStep: `${waiter.name} → Opening ${table ? `Table ${table.tableNumber}` : 'Takeaway'}...`,
+        });
+        const { order: opened } = await api.createOrder(
+          table ? { tableId: table.id, orderType: 'DINE_IN' } : { tableId: null, orderType: 'TAKEAWAY' }
+        );
+        let curOrder = opened;
+        const label = table ? `Table ${table.tableNumber}` : `Takeaway ${curOrder.tokenNumber || ''}`.trim();
+        appendLog(`🪑 ${waiter.name} clicked ${label} → Bill ${curOrder.billNumber}`);
         await sleep(stepDelayMs);
         if (stopRef.current) break;
 
         setLiveStats({ completed: n, currentStep: `${waiter.name} → Adding ${dish1.name} & ${dish2.name}...` });
-        await api.addOrderItem(order.id, { menuItemId: dish1.id, quantity: 1 + (n % 2) });
-        const { order: withItems } = await api.addOrderItem(order.id, { menuItemId: dish2.id, quantity: 1 });
-        appendLog(`🍛 Added ${dish1.name} + ${dish2.name} (${formatCurrency(withItems.totalCents)})`);
+        await api.addOrderItem(curOrder.id, { menuItemId: dish1.id, quantity: 1 + (n % 2) });
+        const { order: withItems } = await api.addOrderItem(curOrder.id, { menuItemId: dish2.id, quantity: 1 });
+        curOrder = withItems;
+        appendLog(`🍛 Added ${dish1.name} + ${dish2.name} (${formatCurrency(curOrder.totalCents)})`);
         await sleep(stepDelayMs);
         if (stopRef.current) break;
 
-        setLiveStats({ completed: n, currentStep: `${order.billNumber} → Firing KOT to Kitchen...` });
-        await api.fireKot(order.id);
-        appendLog(`🔥 Fired KOT for ${table.tableNumber} (${order.billNumber}) to Kitchen`);
-        await sleep(stepDelayMs);
-        if (stopRef.current) break;
+        if (curOrder.orderType !== 'TAKEAWAY') {
+          setLiveStats({ completed: n, currentStep: `${curOrder.billNumber} → Firing KOT to Kitchen...` });
+          const { order: kotOrder } = await api.fireKot(curOrder.id);
+          curOrder = kotOrder;
+          appendLog(`🔥 Fired KOT for ${label} (${curOrder.billNumber}) to Kitchen`);
+          await sleep(stepDelayMs);
+          if (stopRef.current) break;
 
-        setLiveStats({ completed: n, currentStep: `${order.billNumber} → Kitchen Preparing...` });
-        await api.updateKotStatus(order.id, 'PREPARING');
-        appendLog(`👨‍🍳 Kitchen PREPARING ${table.tableNumber}`);
-        await sleep(stepDelayMs);
-        if (stopRef.current) break;
+          if (curOrder.status === 'KOT_SENT') {
+            setLiveStats({ completed: n, currentStep: `${curOrder.billNumber} → Kitchen Preparing...` });
+            curOrder = (await api.updateKotStatus(curOrder.id, 'PREPARING')).order;
+            appendLog(`👨‍🍳 Kitchen PREPARING ${label}`);
+            await sleep(stepDelayMs);
+            if (stopRef.current) break;
+          }
 
-        setLiveStats({ completed: n, currentStep: `${order.billNumber} → Kitchen READY for Waiter Pickup!` });
-        await api.updateKotStatus(order.id, 'READY');
-        appendLog(`🔔 Kitchen READY → Waiter Pickup alert for ${table.tableNumber}`);
-        await sleep(stepDelayMs);
-        if (stopRef.current) break;
+          if (curOrder.status === 'PREPARING') {
+            setLiveStats({ completed: n, currentStep: `${curOrder.billNumber} → Kitchen READY for Waiter Pickup!` });
+            curOrder = (await api.updateKotStatus(curOrder.id, 'READY')).order;
+            appendLog(`🔔 Kitchen READY → Waiter Pickup alert for ${label}`);
+            await sleep(stepDelayMs);
+            if (stopRef.current) break;
+          }
 
-        setLiveStats({ completed: n, currentStep: `${waiter.name} → Serving ${table.tableNumber}...` });
-        await api.updateKotStatus(order.id, 'SERVED');
-        appendLog(`🍽️ ${waiter.name} collected & served ${table.tableNumber}`);
-        await sleep(stepDelayMs);
-        if (stopRef.current) break;
+          if (curOrder.status === 'READY') {
+            setLiveStats({ completed: n, currentStep: `${waiter.name} → Serving ${label}...` });
+            curOrder = (await api.updateKotStatus(curOrder.id, 'SERVED')).order;
+            appendLog(`🍽️ ${waiter.name} collected & served ${label}`);
+            await sleep(stepDelayMs);
+            if (stopRef.current) break;
+          }
+        }
 
-        setLiveStats({ completed: n, currentStep: `${order.billNumber} → Sending to Biller & Settling...` });
-        const { order: billed } = await api.sendToBiller(order.id);
-        const method = payModes[n % payModes.length];
-        await api.settleOrder(order.id, {
-          idempotencyKey: `live_sim_${order.id}_${Date.now()}`,
-          payments: [{ method, amountCents: billed.totalCents }],
-        });
-        appendLog(`✅ Settled ${order.billNumber} via ${method} (${formatCurrency(billed.totalCents)})`);
+        setLiveStats({ completed: n, currentStep: `${curOrder.billNumber} → Sending to Biller & Settling...` });
+        if (curOrder.status !== 'BILLED' && curOrder.status !== 'PAID') {
+          curOrder = (await api.sendToBiller(curOrder.id)).order;
+        }
+        if (curOrder.status !== 'PAID') {
+          const method = payModes[n % payModes.length];
+          await api.settleOrder(curOrder.id, {
+            idempotencyKey: `live_sim_${curOrder.id}_${Date.now()}`,
+            payments: [{ method, amountCents: curOrder.totalCents }],
+          });
+          appendLog(`✅ Settled ${curOrder.billNumber} via ${method} (${formatCurrency(curOrder.totalCents)})`);
+        }
         setLiveStats({ completed: n + 1, currentStep: `Completed ${n + 1}/${liveCount} live orders` });
         await sleep(stepDelayMs);
       }
