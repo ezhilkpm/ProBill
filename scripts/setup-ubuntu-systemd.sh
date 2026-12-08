@@ -1,26 +1,53 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# One-command installer & upgrader for Ubuntu Server (e.g. adminlocal@192.168.1.8)
-# Keeps database & backups safely in ~/bistropos-data across all git pulls/upgrades.
+# One-command installer & upgrader for Ubuntu Server (adminlocal@192.168.1.8)
+# Stores app, database, backups, config/INI (.env), and logs in BASE_DIR (e.g. /bistrodrive).
 
 APP_USER="${APP_USER:-$(whoami)}"
-APP_DIR="${APP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-DATA_DIR="${DATA_DIR:-$HOME/bistropos-data}"
+SCRIPT_APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ -z "${BASE_DIR:-}" ]; then
+  if [ -d /bistrodrive ]; then
+    BASE_DIR="/bistrodrive"
+  else
+    BASE_DIR="$(dirname "$SCRIPT_APP_DIR")"
+  fi
+fi
+
+APP_DIR="${APP_DIR:-$SCRIPT_APP_DIR}"
+DATA_DIR="$BASE_DIR/data"
+BACKUP_DIR="$BASE_DIR/backups"
+CONFIG_DIR="$BASE_DIR/config"
+LOG_DIR="$BASE_DIR/logs"
+ENV_FILE="$CONFIG_DIR/bistropos.env"
+
 API_PORT="${API_PORT:-4001}"
 WEB_PORT="${WEB_PORT:-3000}"
 
-echo "[BistroPOS] App Dir : $APP_DIR"
-echo "[BistroPOS] Data Dir: $DATA_DIR"
+echo "[BistroPOS] Base Dir : $BASE_DIR"
+echo "[BistroPOS] App Dir  : $APP_DIR"
+echo "[BistroPOS] Data Dir : $DATA_DIR"
+echo "[BistroPOS] Config   : $ENV_FILE"
 
-mkdir -p "$DATA_DIR/backups"
+mkdir -p "$DATA_DIR" "$BACKUP_DIR" "$CONFIG_DIR" "$LOG_DIR"
 
-SECRET_FILE="$DATA_DIR/jwt.secret"
-if [ ! -f "$SECRET_FILE" ]; then
-  openssl rand -hex 32 > "$SECRET_FILE"
-  chmod 600 "$SECRET_FILE"
+if [ ! -f "$ENV_FILE" ]; then
+  JWT_SECRET="$(openssl rand -hex 32)"
+  cat <<EOF > "$ENV_FILE"
+NODE_ENV=production
+PORT=$API_PORT
+WEB_PORT=$WEB_PORT
+DB_PATH=$DATA_DIR/restaurant-billing.db
+BACKUP_DIR=$BACKUP_DIR
+JWT_SECRET=$JWT_SECRET
+CORS_ORIGIN=*
+TZ=Asia/Kolkata
+EOF
+  chmod 600 "$ENV_FILE"
+  echo "[BistroPOS] Created persistent config at $ENV_FILE"
+else
+  echo "[BistroPOS] Preserving existing config at $ENV_FILE"
 fi
-JWT_SECRET="$(tr -d '[:space:]' < "$SECRET_FILE")"
 
 cd "$APP_DIR"
 echo "[BistroPOS] Installing dependencies & building shared, api, and web..."
@@ -41,14 +68,10 @@ After=network.target
 Type=simple
 User=$APP_USER
 WorkingDirectory=$APP_DIR
-Environment=NODE_ENV=production
-Environment=PORT=$API_PORT
-Environment=DB_PATH=$DATA_DIR/restaurant-billing.db
-Environment=BACKUP_DIR=$DATA_DIR/backups
-Environment=JWT_SECRET=$JWT_SECRET
-Environment=CORS_ORIGIN=*
-Environment=TZ=Asia/Kolkata
+EnvironmentFile=$ENV_FILE
 ExecStart=$NODE_BIN $APP_DIR/apps/api/dist/index.js
+StandardOutput=append:$LOG_DIR/api.log
+StandardError=append:$LOG_DIR/api-error.log
 Restart=always
 RestartSec=3
 
@@ -68,6 +91,8 @@ WorkingDirectory=$APP_DIR
 Environment=NODE_ENV=production
 Environment=PORT=$WEB_PORT
 ExecStart=$NPX_BIN --workspace=@amazon-model/web next start -H 0.0.0.0 -p $WEB_PORT
+StandardOutput=append:$LOG_DIR/web.log
+StandardError=append:$LOG_DIR/web-error.log
 Restart=always
 RestartSec=3
 
@@ -87,10 +112,13 @@ fi
 LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo ""
 echo "============================================================"
-echo " BistroPOS Ubuntu Server LIVE (Persistent DB & Auto-Start)  "
+echo " BistroPOS Ubuntu Server LIVE (All Files on $BASE_DIR)      "
 echo "============================================================"
+echo " Code     : $APP_DIR"
 echo " Database : $DATA_DIR/restaurant-billing.db"
-echo " Backups  : $DATA_DIR/backups"
+echo " Backups  : $BACKUP_DIR"
+echo " Config   : $ENV_FILE"
+echo " Logs     : $LOG_DIR"
 echo " Web URL  : http://${LAN_IP:-192.168.1.8}:${WEB_PORT}"
 echo " API URL  : http://${LAN_IP:-192.168.1.8}:${API_PORT}"
 echo " TV Kiosk : http://${LAN_IP:-192.168.1.8}:${WEB_PORT}/tv"
