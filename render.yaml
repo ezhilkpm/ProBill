@@ -3,7 +3,7 @@ services:
     name: bistropos-api
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build:shared && npm run build:api
+    buildCommand: npm install --include=dev && npm run build:shared && npm run build:api
     startCommand: npm run start --workspace=@amazon-model/api
     healthCheckPath: /health
     # NOTE FOR LIVE BILLING: Render 'free' uses ephemeral disk (resets DB on redeploy/restart).
