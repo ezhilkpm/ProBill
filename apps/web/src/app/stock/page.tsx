@@ -376,30 +376,28 @@ export default function StockPage() {
                     <div style={{ fontSize: 15, fontWeight: 800, borderBottom: '1px solid #000', paddingBottom: 4, marginBottom: 8 }}>
                       {vg.vendorName} {vg.vendorPhone ? `· Ph: ${vg.vendorPhone}` : ''}
                     </div>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
                       <thead>
                         <tr style={{ borderBottom: '1px solid #999', textAlign: 'left' }}>
-                          <th style={{ padding: 4 }}>Item</th>
-                          <th style={{ padding: 4 }}>Order Qty</th>
-                          <th style={{ padding: 4 }}>Current Stock</th>
-                          <th style={{ padding: 4 }}>Target ({stockMaxDays}d)</th>
+                          <th style={{ padding: 5 }}>Item</th>
+                          <th style={{ padding: 5, textAlign: 'right' }}>Order Qty</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {vg.items.map((it) => (
-                          <tr key={it.ingredientId} style={{ borderBottom: '1px solid #eee' }}>
-                            <td style={{ padding: 4, fontWeight: 700 }}>{it.name}</td>
-                            <td style={{ padding: 4, fontWeight: 800 }}>
-                              {it.recommendedRestockQty} {it.unit}
-                            </td>
-                            <td style={{ padding: 4 }}>
-                              {it.currentQty} {it.unit}
-                            </td>
-                            <td style={{ padding: 4 }}>
-                              {it.autoMaxQty} {it.unit}
-                            </td>
-                          </tr>
-                        ))}
+                        {vg.items.map((it) => {
+                          const qtyDisplay =
+                            it.recommendedRestockQty >= 1
+                              ? Math.round(it.recommendedRestockQty)
+                              : it.recommendedRestockQty;
+                          return (
+                            <tr key={it.ingredientId} style={{ borderBottom: '1px solid #eee' }}>
+                              <td style={{ padding: 5, fontWeight: 700 }}>{it.name}</td>
+                              <td style={{ padding: 5, fontWeight: 800, textAlign: 'right' }}>
+                                {qtyDisplay} {it.unit}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
