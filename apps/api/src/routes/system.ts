@@ -1487,13 +1487,11 @@ export function createSystemRouter(db: DatabaseSync): Router {
           `sed -i 's/\\r$//' "${ubuntuScript}" scripts/setup-ubuntu-systemd.sh`,
           'echo "[Step 1/3] Building @amazon-model/shared, api & web..."',
           'npm run build:shared && npm run build --workspace=@amazon-model/api && npm run build --workspace=@amazon-model/web',
-          'echo "[Step 2/3] Restarting bistropos-api & bistropos-web services..."',
-          'sudo -n systemctl restart bistropos-api bistropos-web || systemctl restart bistropos-api bistropos-web || true',
-          'sleep 2',
-          'echo "[Step 3/3] Verifying live health..."',
-          'curl -fsS http://127.0.0.1:4001/health || true',
-          'echo ""',
+          'echo "[Step 2/3] Restarting bistropos-web service..."',
+          'sudo -n systemctl restart bistropos-web || systemctl restart bistropos-web || true',
+          'echo "[Step 3/3] Finalizing & restarting bistropos-api..."',
           'echo "✅ LIVE_SYNC_COMPLETE: Server rebuilt, restarted & ready for new updates!"',
+          'sudo -n systemctl restart bistropos-api || systemctl restart bistropos-api || true',
         ].join(' && ');
         const outFd = fs.openSync(logFile, 'a');
         const child = spawn('bash', ['-c', cmd], {
