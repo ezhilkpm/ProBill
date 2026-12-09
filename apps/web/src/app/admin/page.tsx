@@ -3215,6 +3215,17 @@ export default function AdminPage() {
               <button
                 type="button"
                 className="btn btn-secondary"
+                onClick={async () => {
+                  const res = await api.getApkBuildStatus().catch(() => null);
+                  if (res) setApkBuild(res.build);
+                  notify('🔄 Refreshed APK build status');
+                }}
+              >
+                🔄 Refresh Build Status
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
                 onClick={() =>
                   setMobileShareUrl('https://github.com/ezhilkpm/ProBill/releases/latest/download/bistropos.apk')
                 }

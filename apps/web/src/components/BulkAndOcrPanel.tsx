@@ -303,11 +303,45 @@ export function BulkAndOcrPanel({
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button type="button" className="btn btn-secondary" onClick={downloadTemplate}>
-            📄 Sample CSV
+            ⬇️ Download Sample CSV Template
           </button>
           <button type="button" className="btn btn-primary" onClick={() => setOpen((v) => !v)}>
             {open ? 'Hide Uploader' : 'Open Bulk / OCR Upload'}
           </button>
+        </div>
+      </div>
+
+      <div
+        style={{
+          marginTop: 10,
+          padding: '8px 10px',
+          borderRadius: 8,
+          background: '#ffffff',
+          border: '1px dashed #94a3b8',
+          fontSize: 12,
+        }}
+      >
+        <div style={{ fontWeight: 700, marginBottom: 4 }}>
+          📋 Required CSV Format ({TEMPLATES[allowOcr ? saveTarget : mode].filename}):
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 4 }}>
+          {TEMPLATES[allowOcr ? saveTarget : mode].header.map((col, idx) => (
+            <code
+              key={col}
+              style={{
+                background: '#f1f5f9',
+                padding: '2px 6px',
+                borderRadius: 4,
+                border: '1px solid #cbd5e1',
+                fontWeight: 700,
+              }}
+            >
+              {idx + 1}. {col}
+            </code>
+          ))}
+        </div>
+        <div style={{ color: 'var(--amz-muted)', fontFamily: 'monospace', fontSize: 11, whiteSpace: 'pre-wrap' }}>
+          Sample: {TEMPLATES[allowOcr ? saveTarget : mode].sample.split('\n')[1]}
         </div>
       </div>
 

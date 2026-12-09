@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { Router } from 'express';
 import type {
@@ -30,9 +32,12 @@ import { createSystemRouter } from './system.js';
 export function createAdminRouter(db: DatabaseSync): Router {
   const router = Router();
 
-  // Enforce MANAGER role for all admin routes except public GET /config and /tv/playlist
+  // Enforce MANAGER role for all admin routes except public GET /config, /tv/playlist, /mobile-version
   router.use((req, res, next) => {
-    if (req.method === 'GET' && (req.path === '/config' || req.path === '/tv/playlist')) {
+    if (
+      req.method === 'GET' &&
+      (req.path === '/config' || req.path === '/tv/playlist' || req.path === '/mobile-version')
+    ) {
       next();
       return;
     }
@@ -56,6 +61,38 @@ export function createAdminRouter(db: DatabaseSync): Router {
     } catch {
       res.status(401).json({ error: 'Invalid or expired token' });
     }
+  });
+
+  router.get('/mobile-version', (_req, res) => {
+    const repo = process.env.GITHUB_REPO || 'ezhilkpm/ProBill';
+    const apkUrl = `https://github.com/${repo}/releases/latest/download/bistropos.apk`;
+    let version = '1.0.2';
+    let versionCode = 3;
+    const candidates = [
+      path.resolve(process.cwd(), 'apps/mobile/app.json'),
+      path.resolve(process.cwd(), '../mobile/app.json'),
+      path.resolve(process.cwd(), '../../apps/mobile/app.json'),
+    ];
+    for (const p of candidates) {
+      try {
+        if (fs.existsSync(p)) {
+          const parsed = JSON.parse(fs.readFileSync(p, 'utf8')) as {
+            expo?: { version?: string; android?: { versionCode?: number } };
+          };
+          if (parsed.expo?.version) version = parsed.expo.version;
+          if (parsed.expo?.android?.versionCode) versionCode = Number(parsed.expo.android.versionCode);
+          break;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    res.json({
+      version,
+      versionCode,
+      apkUrl,
+      notes: 'Latest BistroPOS Android APK update available. Tap OK to download and install.',
+    });
   });
 
   router.get('/config', (_req, res) => {

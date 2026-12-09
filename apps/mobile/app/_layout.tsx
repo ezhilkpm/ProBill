@@ -1,7 +1,8 @@
+import Constants from 'expo-constants';
 import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect } from 'react';
-import { Alert, BackHandler, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Alert, BackHandler, Linking, Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { LockScreen } from '../src/LockScreen';
 import { MobileStoreProvider, useMobileStore } from '../src/store';
@@ -104,8 +105,32 @@ function ReadyPickupPill() {
 }
 
 function AppContent() {
-  const { isUnlocked } = useMobileStore();
+  const { isUnlocked, apiBase } = useMobileStore();
   const router = useRouter();
+  const [updatePrompt, setUpdatePrompt] = useState<{
+    version: string;
+    versionCode: number;
+    apkUrl: string;
+    notes: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const currentCode = Number(Constants.expoConfig?.android?.versionCode || 4);
+    fetch(`${apiBase}/admin/mobile-version`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { version?: string; versionCode?: number; apkUrl?: string; notes?: string } | null) => {
+        if (data?.versionCode && data.versionCode > currentCode && data.apkUrl) {
+          setUpdatePrompt({
+            version: data.version || 'latest',
+            versionCode: data.versionCode,
+            apkUrl: data.apkUrl,
+            notes: data.notes || 'Latest BistroPOS update available. Tap OK to download and install.',
+          });
+        }
+      })
+      .catch(() => {});
+  }, [apiBase]);
 
   useEffect(() => {
     if (Platform.OS !== 'android') return;
@@ -127,8 +152,39 @@ function AppContent() {
     return () => sub.remove();
   }, [isUnlocked, router]);
 
+  const updateModal = updatePrompt ? (
+    <Modal visible transparent statusBarTranslucent animationType="fade" onRequestClose={() => setUpdatePrompt(null)}>
+      <View style={styles.readyBackdrop}>
+        <View style={styles.readyCard}>
+          <Text style={styles.readyBadge}>📲 UPDATE AVAILABLE · v{updatePrompt.version}</Text>
+          <Text style={styles.readyHint}>{updatePrompt.notes}</Text>
+          <View style={{ width: '100%', gap: 10 }}>
+            <Pressable
+              style={styles.readyOkBtn}
+              onPress={() => {
+                const url = updatePrompt.apkUrl;
+                setUpdatePrompt(null);
+                void Linking.openURL(url);
+              }}
+            >
+              <Text style={styles.readyOkText}>OK · Download &amp; Update Now</Text>
+            </Pressable>
+            <Pressable style={styles.readyServeBtn} onPress={() => setUpdatePrompt(null)}>
+              <Text style={styles.readyServeText}>Later</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  ) : null;
+
   if (!isUnlocked) {
-    return <LockScreen />;
+    return (
+      <View style={{ flex: 1 }}>
+        <LockScreen />
+        {updateModal}
+      </View>
+    );
   }
 
   return (
@@ -146,6 +202,7 @@ function AppContent() {
       <StatusBanner />
       <ReadyPickupPill />
       <ReadyPopupModal />
+      {updateModal}
     </View>
   );
 }
