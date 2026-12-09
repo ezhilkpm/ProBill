@@ -11,6 +11,10 @@ import type {
   BackupRecord,
   BackupSettings,
   BackupType,
+  ClientDeviceRecord,
+  ClientErrorLog,
+  ClientPlatform,
+  DeveloperTelemetryReport,
   DiagnosisCheck,
   DiagnosisReport,
   GitSyncStatus,
@@ -1489,6 +1493,263 @@ export function createSystemRouter(db: DatabaseSync): Router {
     }
 
     res.json({ ok: true, logs: logLines });
+  });
+
+  function buildDeveloperTelemetryReport(): DeveloperTelemetryReport {
+    const root = getWorkspaceRoot();
+    const bs = db
+      .prepare('SELECT restaurant_name, phone FROM bill_settings WHERE id = ?')
+      .get('default') as { restaurant_name?: string; phone?: string } | undefined;
+
+    let latestMobileVersion = { version: '1.0.3', versionCode: 4 };
+    try {
+      const appJsonPath = path.join(root, 'apps', 'mobile', 'app.json');
+      if (fs.existsSync(appJsonPath)) {
+        const parsed = JSON.parse(fs.readFileSync(appJsonPath, 'utf8')) as {
+          expo?: { version?: string; android?: { versionCode?: number } };
+        };
+        if (parsed.expo?.version) latestMobileVersion.version = parsed.expo.version;
+        if (parsed.expo?.android?.versionCode) latestMobileVersion.versionCode = Number(parsed.expo.android.versionCode);
+      }
+    } catch {
+      // ignore
+    }
+
+    let gitInfo: GitSyncStatus | null = null;
+    try {
+      const git = (args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', timeout: 5000 }).trim();
+      const branch = git(['rev-parse', '--abbrev-ref', 'HEAD']);
+      const commitHash = git(['rev-parse', '--short', 'HEAD']);
+      const commitMessage = git(['log', '-1', '--pretty=%s']);
+      const commitDate = git(['log', '-1', '--pretty=%ci']);
+      let remoteUrl = '';
+      try {
+        remoteUrl = git(['remote', 'get-url', 'origin']);
+      } catch {
+        remoteUrl = '';
+      }
+      let behindCount = 0;
+      let canCheckRemote = false;
+      try {
+        behindCount = Number(git(['rev-list', `HEAD..origin/${branch}`, '--count']) || 0);
+        canCheckRemote = true;
+      } catch {
+        behindCount = 0;
+      }
+      gitInfo = {
+        branch,
+        commitHash,
+        commitMessage,
+        commitDate,
+        remoteUrl,
+        behindCount,
+        canCheckRemote,
+      };
+    } catch {
+      gitInfo = null;
+    }
+
+    const devRows = db
+      .prepare('SELECT * FROM client_devices ORDER BY last_seen_at DESC LIMIT 200')
+      .all() as Array<{
+      id: string;
+      device_name: string;
+      platform: ClientPlatform;
+      app_version: string;
+      version_code: number;
+      staff_name: string;
+      staff_role: string;
+      ip_address: string;
+      last_error: string;
+      last_seen_at: string;
+      created_at: string;
+    }>;
+
+    const devices: ClientDeviceRecord[] = devRows.map((d) => ({
+      id: d.id,
+      deviceName: d.device_name,
+      platform: d.platform,
+      appVersion: d.app_version,
+      versionCode: Number(d.version_code || 1),
+      staffName: d.staff_name || '',
+      staffRole: d.staff_role || '',
+      ipAddress: d.ip_address || '',
+      lastError: d.last_error || '',
+      isOutdated:
+        d.platform === 'ANDROID'
+          ? Number(d.version_code || 1) < latestMobileVersion.versionCode
+          : false,
+      lastSeenAt: d.last_seen_at,
+      createdAt: d.created_at,
+    }));
+
+    const errRows = db
+      .prepare('SELECT * FROM client_error_logs ORDER BY created_at DESC LIMIT 100')
+      .all() as Array<{
+      id: string;
+      source: 'SERVER' | 'WEB' | 'MOBILE' | 'DESKTOP';
+      severity: 'INFO' | 'WARN' | 'ERROR' | 'CRITICAL';
+      message: string;
+      details: string;
+      platform: string;
+      app_version: string;
+      created_at: string;
+    }>;
+
+    const errors: ClientErrorLog[] = errRows.map((e) => ({
+      id: e.id,
+      source: e.source,
+      severity: e.severity,
+      message: e.message,
+      details: e.details || '',
+      platform: e.platform || '',
+      appVersion: e.app_version || '',
+      createdAt: e.created_at,
+    }));
+
+    const diagnosis = runSystemDiagnosis(db, false);
+    const totalOrders = Number((db.prepare('SELECT COUNT(*) as c FROM orders').get() as { c: number }).c || 0);
+    const activeStaff = Number(
+      (db.prepare('SELECT COUNT(*) as c FROM staff_users WHERE is_active = 1').get() as { c: number }).c || 0
+    );
+    const lowStockCount = Number(
+      (db.prepare('SELECT COUNT(*) as c FROM ingredients WHERE current_qty <= min_stock_qty').get() as { c: number }).c || 0
+    );
+    const backupsCount = Number((db.prepare('SELECT COUNT(*) as c FROM system_backups').get() as { c: number }).c || 0);
+
+    return {
+      generatedAt: new Date().toISOString(),
+      restaurantName: bs?.restaurant_name || 'BistroPOS Restaurant',
+      restaurantPhone: bs?.phone || '',
+      git: gitInfo,
+      latestMobileVersion,
+      summary: {
+        totalClients: devices.length,
+        androidClients: devices.filter((d) => d.platform === 'ANDROID').length,
+        desktopClients: devices.filter((d) => d.platform === 'WINDOWS' || d.platform === 'UBUNTU' || d.platform === 'MACOS').length,
+        outdatedClients: devices.filter((d) => d.isOutdated).length,
+        criticalErrorsCount: errors.filter((e) => e.severity === 'CRITICAL' || e.severity === 'ERROR').length,
+        totalOrders,
+        activeStaff,
+        lowStockCount,
+        backupsCount,
+      },
+      devices,
+      errors,
+      diagnosis,
+    };
+  }
+
+  router.get('/developer-report', (_req, res) => {
+    res.json({ report: buildDeveloperTelemetryReport() });
+  });
+
+  router.get('/developer-report/download', (_req, res) => {
+    const report = buildDeveloperTelemetryReport();
+    const stamp = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="BistroPOS-Developer-Report-${stamp}.json"`);
+    res.send(JSON.stringify(report, null, 2));
+  });
+
+  router.post('/client-setup-bundle', (req, res) => {
+    const body = req.body as {
+      os?: 'WINDOWS' | 'UBUNTU' | 'MACOS' | 'CONFIG_JSON';
+      webUrl?: string;
+      apiUrl?: string;
+      restaurantName?: string;
+    };
+    const osKind = body.os || 'WINDOWS';
+    const webUrl = (body.webUrl || 'http://192.168.1.8:3000').replace(/\/+$/, '');
+    const apiUrl = (body.apiUrl || 'http://192.168.1.8:4001/api').replace(/\/+$/, '');
+    const restaurantName = (body.restaurantName || 'BistroPOS').replace(/["'`]/g, '');
+
+    if (osKind === 'CONFIG_JSON') {
+      res.json({
+        filename: 'server-config.json',
+        content: JSON.stringify({ restaurantName, webUrl, apiUrl, createdAt: new Date().toISOString() }, null, 2),
+        instructions: 'Place server-config.json inside apps/desktop/ before running npm run build or electron .',
+      });
+      return;
+    }
+
+    if (osKind === 'WINDOWS') {
+      const content = [
+        '@echo off',
+        `title ${restaurantName} Desktop POS`,
+        `set "APP_URL=${webUrl}"`,
+        `set "API_URL=${apiUrl}"`,
+        'REM Register client heartbeat with main server',
+        'powershell -NoProfile -Command "try { Invoke-RestMethod -Uri \'%API_URL%/admin/client-heartbeat\' -Method Post -ContentType \'application/json\' -Body (\'{\\\"deviceId\\\":\\\"win_\' + $env:COMPUTERNAME + \'\\\",\\\"deviceName\\\":\\\"\' + $env:COMPUTERNAME + \'\\\",\\\"platform\\\":\\\"WINDOWS\\\",\\\"appVersion\\\":\\\"1.0.3\\\",\\\"versionCode\\\":4}\') } catch {}" >nul 2>&1',
+        'REM Launch standalone native-style app window (no browser tabs/address bar)',
+        'if exist "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" (',
+        '  start "" "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" --app=%APP_URL% --window-size=1366,800',
+        '  exit /b',
+        ')',
+        'if exist "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe" (',
+        '  start "" "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe" --app=%APP_URL% --window-size=1366,800',
+        '  exit /b',
+        ')',
+        'if exist "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" (',
+        '  start "" "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" --app=%APP_URL% --window-size=1366,800',
+        '  exit /b',
+        ')',
+        'start "" "%APP_URL%"',
+      ].join('\r\n');
+      res.json({
+        filename: 'BistroPOS-Windows-App.bat',
+        content,
+        instructions: 'Save on Windows Desktop and double-click to open BistroPOS as a standalone desktop app synced to your Main Server.',
+      });
+      return;
+    }
+
+    if (osKind === 'UBUNTU') {
+      const content = [
+        '#!/usr/bin/env bash',
+        `# ${restaurantName} Ubuntu Desktop Standalone App`,
+        `APP_URL="${webUrl}"`,
+        `API_URL="${apiUrl}"`,
+        'HOST_ID="ubuntu_$(hostname)"',
+        'curl -fsS -X POST "$API_URL/admin/client-heartbeat" -H "Content-Type: application/json" -d "{\\"deviceId\\":\\"$HOST_ID\\",\\"deviceName\\":\\"$(hostname)\\",\\"platform\\":\\"UBUNTU\\",\\"appVersion\\":\\"1.0.3\\",\\"versionCode\\":4}" >/dev/null 2>&1 || true',
+        'if command -v google-chrome >/dev/null 2>&1; then',
+        '  exec google-chrome --app="$APP_URL" --start-maximized',
+        'elif command -v chromium-browser >/dev/null 2>&1; then',
+        '  exec chromium-browser --app="$APP_URL" --start-maximized',
+        'elif command -v chromium >/dev/null 2>&1; then',
+        '  exec chromium --app="$APP_URL" --start-maximized',
+        'else',
+        '  xdg-open "$APP_URL"',
+        'fi',
+      ].join('\n');
+      res.json({
+        filename: 'BistroPOS-Ubuntu-App.sh',
+        content,
+        instructions: 'On Ubuntu desktop run: chmod +x BistroPOS-Ubuntu-App.sh && ./BistroPOS-Ubuntu-App.sh',
+      });
+      return;
+    }
+
+    const macContent = [
+      '#!/usr/bin/env bash',
+      `# ${restaurantName} macOS Desktop Standalone App`,
+      `APP_URL="${webUrl}"`,
+      `API_URL="${apiUrl}"`,
+      'HOST_ID="mac_$(hostname -s)"',
+      'curl -fsS -X POST "$API_URL/admin/client-heartbeat" -H "Content-Type: application/json" -d "{\\"deviceId\\":\\"$HOST_ID\\",\\"deviceName\\":\\"$(hostname -s)\\",\\"platform\\":\\"MACOS\\",\\"appVersion\\":\\"1.0.3\\",\\"versionCode\\":4}" >/dev/null 2>&1 || true',
+      'if [ -d "/Applications/Google Chrome.app" ]; then',
+      '  open -na "Google Chrome" --args --app="$APP_URL"',
+      'elif [ -d "/Applications/Microsoft Edge.app" ]; then',
+      '  open -na "Microsoft Edge" --args --app="$APP_URL"',
+      'else',
+      '  open "$APP_URL"',
+      'fi',
+    ].join('\n');
+    res.json({
+      filename: 'BistroPOS-macOS-App.command',
+      content: macContent,
+      instructions: 'On macOS run: chmod +x BistroPOS-macOS-App.command and double-click to launch.',
+    });
   });
 
   return router;

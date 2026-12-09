@@ -461,6 +461,56 @@ export interface StaffAttendanceRecord {
   createdAt: string;
 }
 
+export type ClientPlatform = 'ANDROID' | 'WINDOWS' | 'UBUNTU' | 'MACOS' | 'WEB';
+
+export interface ClientDeviceRecord {
+  id: string;
+  deviceName: string;
+  platform: ClientPlatform;
+  appVersion: string;
+  versionCode: number;
+  staffName: string;
+  staffRole: string;
+  ipAddress: string;
+  lastError: string;
+  isOutdated: boolean;
+  lastSeenAt: string;
+  createdAt: string;
+}
+
+export interface ClientErrorLog {
+  id: string;
+  source: 'SERVER' | 'WEB' | 'MOBILE' | 'DESKTOP';
+  severity: 'INFO' | 'WARN' | 'ERROR' | 'CRITICAL';
+  message: string;
+  details: string;
+  platform: string;
+  appVersion: string;
+  createdAt: string;
+}
+
+export interface DeveloperTelemetryReport {
+  generatedAt: string;
+  restaurantName: string;
+  restaurantPhone: string;
+  git: GitSyncStatus | null;
+  latestMobileVersion: { version: string; versionCode: number };
+  summary: {
+    totalClients: number;
+    androidClients: number;
+    desktopClients: number;
+    outdatedClients: number;
+    criticalErrorsCount: number;
+    totalOrders: number;
+    activeStaff: number;
+    lowStockCount: number;
+    backupsCount: number;
+  };
+  devices: ClientDeviceRecord[];
+  errors: ClientErrorLog[];
+  diagnosis: DiagnosisReport;
+}
+
 export interface StockMovement {
   id: string;
   ingredientId: string;

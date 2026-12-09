@@ -14,6 +14,7 @@ import {
   type BackupSettings,
   type BillSettings,
   type Coupon,
+  type DeveloperTelemetryReport,
   type DiagnosisReport,
   type DiningTable,
   type DishIngredient,
@@ -184,6 +185,13 @@ export default function AdminPage() {
   const [gitStatus, setGitStatus] = useState<GitSyncStatus | null>(null);
   const [gitSyncLogs, setGitSyncLogs] = useState<string[]>([]);
   const [gitSyncBusy, setGitSyncBusy] = useState(false);
+  const [devReport, setDevReport] = useState<DeveloperTelemetryReport | null>(null);
+  const [desktopOs, setDesktopOs] = useState<'WINDOWS' | 'UBUNTU' | 'MACOS' | 'CONFIG_JSON'>('WINDOWS');
+  const [desktopWebUrl, setDesktopWebUrl] = useState(() =>
+    typeof window !== 'undefined' ? window.location.origin : 'http://192.168.1.8:3000'
+  );
+  const [desktopApiUrl, setDesktopApiUrl] = useState(apiBase);
+  const [desktopBuildInfo, setDesktopBuildInfo] = useState('');
   const [attendanceStatuses, setAttendanceStatuses] = useState<
     Array<{
       staffId: string;
@@ -250,7 +258,8 @@ export default function AdminPage() {
       api.getStaffAccountSummary().catch(() => null),
       api.getGitSyncStatus(false).catch(() => null),
       api.getAdminAttendance().catch(() => null),
-    ]).then(([bkRes, apkRes, prtRes, advRes, sumRes, gitRes, attRes]) => {
+      api.getDeveloperReport().catch(() => null),
+    ]).then(([bkRes, apkRes, prtRes, advRes, sumRes, gitRes, attRes, devRes]) => {
       if (bkRes) {
         setBackups(bkRes.backups);
         setBackupSettings(bkRes.settings);
@@ -272,6 +281,9 @@ export default function AdminPage() {
       }
       if (attRes) {
         setAttendanceStatuses(attRes.staffStatuses);
+      }
+      if (devRes) {
+        setDevReport(devRes.report);
       }
     });
   }, [api, payStaffId, advStaffId, logStaffFilter, newIngId]);
@@ -852,6 +864,120 @@ export default function AdminPage() {
               <pre style={{ margin: 0, padding: 12, borderRadius: 8, background: '#131921', color: '#e2e8f0', fontSize: 12, overflowX: 'auto', whiteSpace: 'pre-wrap' }}>
                 {gitSyncLogs.join('\n\n')}
               </pre>
+            )}
+          </div>
+
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 18 }}>📡 Developer Telemetry, Client Versions &amp; Error Report</h2>
+                <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                  Track server version, installed Android/Desktop clients, outdated devices, self-diagnosis &amp; critical errors.
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={async () => {
+                    const res = await api.getDeveloperReport();
+                    setDevReport(res.report);
+                    notify('📡 Refreshed developer telemetry');
+                  }}
+                >
+                  🔄 Refresh Telemetry
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    if (!devReport) return;
+                    const blob = new Blob([JSON.stringify(devReport, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `BistroPOS-Developer-Report-${new Date().toISOString().slice(0, 10)}.json`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                >
+                  ⬇️ Download Developer Report (JSON)
+                </button>
+              </div>
+            </div>
+
+            {devReport && (
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+                  <div style={{ padding: 10, borderRadius: 8, background: '#f7fafa', border: '1px solid var(--amz-border)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--amz-muted)', fontWeight: 700 }}>MOBILE APPS</div>
+                    <div style={{ fontSize: 20, fontWeight: 800 }}>{devReport.summary.androidClients}</div>
+                    <div style={{ fontSize: 11, color: 'var(--amz-muted)' }}>Latest: v{devReport.latestMobileVersion.version}</div>
+                  </div>
+                  <div style={{ padding: 10, borderRadius: 8, background: '#f7fafa', border: '1px solid var(--amz-border)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--amz-muted)', fontWeight: 700 }}>DESKTOP CLIENTS</div>
+                    <div style={{ fontSize: 20, fontWeight: 800 }}>{devReport.summary.desktopClients}</div>
+                    <div style={{ fontSize: 11, color: 'var(--amz-muted)' }}>Win / Ubuntu / Mac</div>
+                  </div>
+                  <div style={{ padding: 10, borderRadius: 8, background: devReport.summary.outdatedClients > 0 ? '#fff3cd' : '#e6f4ea', border: '1px solid var(--amz-border)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--amz-muted)', fontWeight: 700 }}>OUTDATED CLIENTS</div>
+                    <div style={{ fontSize: 20, fontWeight: 800, color: devReport.summary.outdatedClients > 0 ? '#9a3412' : '#007600' }}>
+                      {devReport.summary.outdatedClients}
+                    </div>
+                  </div>
+                  <div style={{ padding: 10, borderRadius: 8, background: devReport.summary.criticalErrorsCount > 0 ? '#fff5f5' : '#e6f4ea', border: '1px solid var(--amz-border)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--amz-muted)', fontWeight: 700 }}>ERRORS / CRITICAL</div>
+                    <div style={{ fontSize: 20, fontWeight: 800, color: devReport.summary.criticalErrorsCount > 0 ? '#b12704' : '#007600' }}>
+                      {devReport.summary.criticalErrorsCount}
+                    </div>
+                  </div>
+                </div>
+
+                {devReport.devices.length > 0 && (
+                  <div style={{ overflowX: 'auto' }}>
+                    <strong style={{ fontSize: 13 }}>Connected Mobile &amp; Desktop Clients ({devReport.devices.length})</strong>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, marginTop: 6 }}>
+                      <thead>
+                        <tr style={{ textAlign: 'left', borderBottom: '2px solid #eee' }}>
+                          <th style={{ padding: '6px' }}>Device</th>
+                          <th style={{ padding: '6px' }}>OS / Platform</th>
+                          <th style={{ padding: '6px' }}>Version</th>
+                          <th style={{ padding: '6px' }}>Staff</th>
+                          <th style={{ padding: '6px' }}>IP</th>
+                          <th style={{ padding: '6px' }}>Status</th>
+                          <th style={{ padding: '6px' }}>Last Seen</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {devReport.devices.map((d) => (
+                          <tr key={d.id} style={{ borderBottom: '1px solid #eee' }}>
+                            <td style={{ padding: '6px', fontWeight: 700 }}>{d.deviceName}</td>
+                            <td style={{ padding: '6px' }}>{d.platform}</td>
+                            <td style={{ padding: '6px' }}>v{d.appVersion} (#{d.versionCode})</td>
+                            <td style={{ padding: '6px' }}>{d.staffName ? `${d.staffName} (${d.staffRole})` : '—'}</td>
+                            <td style={{ padding: '6px' }}>{d.ipAddress || '—'}</td>
+                            <td style={{ padding: '6px', fontWeight: 700, color: d.isOutdated ? '#b12704' : '#007600' }}>
+                              {d.isOutdated ? '⚠️ OLD VERSION' : '✅ CURRENT'}
+                            </td>
+                            <td style={{ padding: '6px' }}>{new Date(d.lastSeenAt).toLocaleString('en-IN')}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {devReport.errors.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <strong style={{ fontSize: 13, color: '#b12704' }}>Recent Server / Client Errors ({devReport.errors.length})</strong>
+                    {devReport.errors.slice(0, 10).map((e) => (
+                      <div key={e.id} style={{ fontSize: 12, padding: '6px 8px', borderRadius: 6, background: '#fff5f5', border: '1px solid #f5c2c7' }}>
+                        <strong>[{e.severity}] {e.source}</strong> ({e.platform || 'Server'} {e.appVersion}) — {e.message}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -3275,6 +3401,64 @@ export default function AdminPage() {
                 {systemBusy ? '⏳ Triggering...' : '🔨 Build Update APK Now'}
               </button>
             </div>
+          </div>
+
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: 18 }}>🖥️ Create &amp; Download Desktop Client App (Windows / Ubuntu / macOS)</h2>
+              <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                Build a standalone desktop application pre-synced to this Main Server (opens as its own app window without browser tabs/address bar).
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Target Desktop OS
+                <select className="input" value={desktopOs} onChange={(e) => setDesktopOs(e.target.value as 'WINDOWS' | 'UBUNTU' | 'MACOS' | 'CONFIG_JSON')}>
+                  <option value="WINDOWS">🪟 Windows Desktop App (.bat Standalone)</option>
+                  <option value="UBUNTU">🐧 Ubuntu / Linux Desktop App (.sh Standalone)</option>
+                  <option value="MACOS">🍎 macOS Desktop App (.command Standalone)</option>
+                  <option value="CONFIG_JSON">⚙️ Electron Builder Config (server-config.json)</option>
+                </select>
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Main Server Web URL (Auto-Synced)
+                <input className="input" value={desktopWebUrl} onChange={(e) => setDesktopWebUrl(e.target.value)} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Main Server API URL (Auto-Synced)
+                <input className="input" value={desktopApiUrl} onChange={(e) => setDesktopApiUrl(e.target.value)} />
+              </label>
+            </div>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={async () => {
+                  const res = await api.buildDesktopSetupBundle({
+                    os: desktopOs,
+                    webUrl: desktopWebUrl,
+                    apiUrl: desktopApiUrl,
+                    restaurantName: config?.billSettings?.restaurantName || 'BistroPOS',
+                  });
+                  const blob = new Blob([res.content], { type: 'text/plain;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = res.filename;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  setDesktopBuildInfo(`✅ Downloaded ${res.filename} — ${res.instructions}`);
+                  notify(`✅ Created & downloaded ${res.filename}`);
+                }}
+              >
+                🔨 Create &amp; Download Client Application
+              </button>
+            </div>
+            {desktopBuildInfo && (
+              <div style={{ padding: 10, borderRadius: 8, background: '#ecfdf5', color: '#065f46', fontSize: 12, fontWeight: 700 }}>
+                {desktopBuildInfo}
+              </div>
+            )}
           </div>
         </div>
       )}

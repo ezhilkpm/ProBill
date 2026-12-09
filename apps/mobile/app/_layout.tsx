@@ -105,7 +105,7 @@ function ReadyPickupPill() {
 }
 
 function AppContent() {
-  const { isUnlocked, apiBase } = useMobileStore();
+  const { isUnlocked, apiBase, user } = useMobileStore();
   const router = useRouter();
   const [updatePrompt, setUpdatePrompt] = useState<{
     version: string;
@@ -116,7 +116,24 @@ function AppContent() {
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
+    const currentVersion = String(Constants.expoConfig?.version || '1.0.3');
     const currentCode = Number(Constants.expoConfig?.android?.versionCode || 4);
+    const deviceId = `android_${Constants.sessionId || 'bistropos'}`;
+
+    fetch(`${apiBase}/admin/client-heartbeat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId,
+        deviceName: Constants.deviceName || 'Android Staff Device',
+        platform: 'ANDROID',
+        appVersion: currentVersion,
+        versionCode: currentCode,
+        staffName: user?.name || '',
+        staffRole: user?.role || '',
+      }),
+    }).catch(() => {});
+
     fetch(`${apiBase}/admin/mobile-version`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { version?: string; versionCode?: number; apkUrl?: string; notes?: string } | null) => {
@@ -130,7 +147,7 @@ function AppContent() {
         }
       })
       .catch(() => {});
-  }, [apiBase]);
+  }, [apiBase, user?.name, user?.role]);
 
   useEffect(() => {
     if (Platform.OS !== 'android') return;

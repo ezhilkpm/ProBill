@@ -6,10 +6,12 @@ import type {
   BackupSettings,
   BackupType,
   BillSettings,
+  ClientPlatform,
   Coupon,
   DailyExpenseRecord,
   DailyMakePlanRow,
   DailyReport,
+  DeveloperTelemetryReport,
   DiagnosisReport,
   DiningTable,
   DishIngredient,
@@ -1238,6 +1240,52 @@ export class RestaurantApiClient {
     return this.request(`/stock/purchases/${encodeURIComponent(id)}/mark-paid`, {
       method: 'PATCH',
       body: JSON.stringify({ paymentMode }),
+    });
+  }
+
+  getDeveloperReport(): Promise<{ report: DeveloperTelemetryReport }> {
+    return this.request('/admin/system/developer-report');
+  }
+
+  buildDesktopSetupBundle(input: {
+    os: 'WINDOWS' | 'UBUNTU' | 'MACOS' | 'CONFIG_JSON';
+    webUrl: string;
+    apiUrl: string;
+    restaurantName?: string;
+  }): Promise<{ filename: string; content: string; instructions: string }> {
+    return this.request('/admin/system/client-setup-bundle', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  sendClientHeartbeat(input: {
+    deviceId: string;
+    deviceName: string;
+    platform: ClientPlatform;
+    appVersion: string;
+    versionCode?: number;
+    staffName?: string;
+    staffRole?: string;
+    lastError?: string;
+  }): Promise<{ ok: boolean }> {
+    return this.request('/admin/client-heartbeat', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  reportClientError(input: {
+    source: 'SERVER' | 'WEB' | 'MOBILE' | 'DESKTOP';
+    severity?: 'INFO' | 'WARN' | 'ERROR' | 'CRITICAL';
+    message: string;
+    details?: string;
+    platform?: string;
+    appVersion?: string;
+  }): Promise<{ ok: boolean }> {
+    return this.request('/admin/client-error', {
+      method: 'POST',
+      body: JSON.stringify(input),
     });
   }
 }

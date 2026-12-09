@@ -32,11 +32,12 @@ import { createSystemRouter } from './system.js';
 export function createAdminRouter(db: DatabaseSync): Router {
   const router = Router();
 
-  // Enforce MANAGER role for all admin routes except public GET /config, /tv/playlist, /mobile-version
+  // Enforce MANAGER role for all admin routes except public GET /config, /tv/playlist, /mobile-version & client telemetry POSTs
   router.use((req, res, next) => {
     if (
-      req.method === 'GET' &&
-      (req.path === '/config' || req.path === '/tv/playlist' || req.path === '/mobile-version')
+      (req.method === 'GET' &&
+        (req.path === '/config' || req.path === '/tv/playlist' || req.path === '/mobile-version')) ||
+      (req.method === 'POST' && (req.path === '/client-heartbeat' || req.path === '/client-error'))
     ) {
       next();
       return;
@@ -93,6 +94,83 @@ export function createAdminRouter(db: DatabaseSync): Router {
       apkUrl,
       notes: 'Latest BistroPOS Android APK update available. Tap OK to download and install.',
     });
+  });
+
+  router.post('/client-heartbeat', (req, res) => {
+    const body = req.body as {
+      deviceId?: string;
+      deviceName?: string;
+      platform?: string;
+      appVersion?: string;
+      versionCode?: number;
+      staffName?: string;
+      staffRole?: string;
+      lastError?: string;
+    };
+    const id = (body.deviceId || '').trim() || `dev_${crypto.randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+    const ip =
+      String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+
+    db.prepare(
+      `INSERT INTO client_devices (
+        id, device_name, platform, app_version, version_code, staff_name, staff_role, ip_address, last_error, last_seen_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        device_name = excluded.device_name,
+        platform = excluded.platform,
+        app_version = excluded.app_version,
+        version_code = excluded.version_code,
+        staff_name = CASE WHEN excluded.staff_name != '' THEN excluded.staff_name ELSE client_devices.staff_name END,
+        staff_role = CASE WHEN excluded.staff_role != '' THEN excluded.staff_role ELSE client_devices.staff_role END,
+        ip_address = excluded.ip_address,
+        last_error = excluded.last_error,
+        last_seen_at = excluded.last_seen_at`
+    ).run(
+      id,
+      (body.deviceName || 'BistroPOS Client').trim(),
+      (body.platform || 'WEB').toUpperCase(),
+      (body.appVersion || '1.0.0').trim(),
+      Math.max(1, Math.round(Number(body.versionCode || 1))),
+      (body.staffName || '').trim(),
+      (body.staffRole || '').trim(),
+      ip,
+      (body.lastError || '').trim(),
+      now,
+      now
+    );
+    res.json({ ok: true });
+  });
+
+  router.post('/client-error', (req, res) => {
+    const body = req.body as {
+      source?: string;
+      severity?: string;
+      message?: string;
+      details?: string;
+      platform?: string;
+      appVersion?: string;
+    };
+    if (!body.message?.trim()) {
+      res.status(400).json({ error: 'message is required' });
+      return;
+    }
+    const id = `err_${crypto.randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO client_error_logs (id, source, severity, message, details, platform, app_version, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      id,
+      (body.source || 'WEB').toUpperCase(),
+      (body.severity || 'ERROR').toUpperCase(),
+      body.message.trim(),
+      (body.details || '').trim(),
+      (body.platform || '').trim(),
+      (body.appVersion || '').trim(),
+      now
+    );
+    res.status(201).json({ ok: true });
   });
 
   router.get('/config', (_req, res) => {

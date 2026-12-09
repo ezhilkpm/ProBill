@@ -1,0 +1,25 @@
+{
+  "name": "@amazon-model/desktop",
+  "version": "1.0.3",
+  "private": true,
+  "description": "BistroPOS Standalone Desktop Client (Windows, Ubuntu, macOS)",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis",
+    "dist:linux": "electron-builder --linux AppImage deb",
+    "dist:mac": "electron-builder --mac dmg"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.bistropos.desktop",
+    "productName": "BistroPOS",
+    "files": ["main.js", "server-config.json"],
+    "win": { "target": "nsis" },
+    "linux": { "target": ["AppImage", "deb"], "category": "Office" },
+    "mac": { "target": "dmg" }
+  }
+}

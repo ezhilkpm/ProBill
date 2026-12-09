@@ -85,6 +85,31 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS client_devices (
+      id TEXT PRIMARY KEY,
+      device_name TEXT NOT NULL,
+      platform TEXT NOT NULL,
+      app_version TEXT NOT NULL DEFAULT '1.0.0',
+      version_code INTEGER NOT NULL DEFAULT 1,
+      staff_name TEXT NOT NULL DEFAULT '',
+      staff_role TEXT NOT NULL DEFAULT '',
+      ip_address TEXT NOT NULL DEFAULT '',
+      last_error TEXT NOT NULL DEFAULT '',
+      last_seen_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS client_error_logs (
+      id TEXT PRIMARY KEY,
+      source TEXT NOT NULL,
+      severity TEXT NOT NULL DEFAULT 'ERROR',
+      message TEXT NOT NULL,
+      details TEXT NOT NULL DEFAULT '',
+      platform TEXT NOT NULL DEFAULT '',
+      app_version TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS dining_tables (
       id TEXT PRIMARY KEY,
       table_number TEXT UNIQUE NOT NULL,
