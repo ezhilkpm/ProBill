@@ -1185,18 +1185,18 @@ export class RestaurantApiClient {
   }
 
   getMyAttendance(): Promise<{ activeShift: StaffAttendanceRecord | null; todayLogs: StaffAttendanceRecord[] }> {
-    return this.request('/pos/attendance/me');
+    return this.request('/attendance/me');
   }
 
   punchIn(notes?: string): Promise<{ record: StaffAttendanceRecord }> {
-    return this.request('/pos/attendance/punch-in', {
+    return this.request('/attendance/punch-in', {
       method: 'POST',
       body: JSON.stringify({ notes }),
     });
   }
 
   punchOut(notes?: string): Promise<{ record: StaffAttendanceRecord }> {
-    return this.request('/pos/attendance/punch-out', {
+    return this.request('/attendance/punch-out', {
       method: 'POST',
       body: JSON.stringify({ notes }),
     });

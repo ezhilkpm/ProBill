@@ -206,6 +206,14 @@ describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
     assert.ok(pushRes.pushedCount >= 1);
     assert.ok(pushRes.items.length >= 1);
 
+    // Staff Punch In & Punch Out
+    const pIn = await client.punchIn('Test shift start');
+    assert.ok(pIn.record.id);
+    const myAtt = await client.getMyAttendance();
+    assert.ok(myAtt.activeShift);
+    const pOut = await client.punchOut('Test shift end');
+    assert.ok(pOut.record.punchOutAt);
+
     // Database Backup, Self-Diagnosis, Download & Safe Restore
     const { backup } = await client.createBackup('DB');
     assert.ok(backup.id);
