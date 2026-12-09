@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,6 +13,7 @@ import type {
   BackupType,
   DiagnosisCheck,
   DiagnosisReport,
+  GitSyncStatus,
   PrinterMode,
   PrinterProfile,
 } from '@amazon-model/shared';
@@ -1363,6 +1364,106 @@ export function createSystemRouter(db: DatabaseSync): Router {
       waitersUsed: waiters.length,
       durationMs: Date.now() - startedAt,
     });
+  });
+
+  router.get('/git-status', (req, res) => {
+    const root = getWorkspaceRoot();
+    const checkRemote = req.query.fetch === '1';
+    const git = (args: string[]) =>
+      execFileSync('git', args, { cwd: root, encoding: 'utf8', timeout: 8000 }).trim();
+
+    try {
+      const branch = git(['rev-parse', '--abbrev-ref', 'HEAD']);
+      const commitHash = git(['rev-parse', '--short', 'HEAD']);
+      const commitMessage = git(['log', '-1', '--pretty=%s']);
+      const commitDate = git(['log', '-1', '--pretty=%ci']);
+      let remoteUrl = '';
+      try {
+        remoteUrl = git(['remote', 'get-url', 'origin']);
+      } catch {
+        remoteUrl = '';
+      }
+
+      let behindCount = 0;
+      let canCheckRemote = false;
+      let message = '';
+      if (checkRemote && remoteUrl) {
+        try {
+          git(['fetch', 'origin', branch]);
+          const cnt = git(['rev-list', `HEAD..origin/${branch}`, '--count']);
+          behindCount = Number(cnt || 0);
+          canCheckRemote = true;
+          message =
+            behindCount > 0
+              ? `${behindCount} new developer update(s) available on origin/${branch}.`
+              : 'Server is up to date with developer Git.';
+        } catch (err) {
+          message = err instanceof Error ? err.message : 'Unable to reach Git remote';
+        }
+      }
+
+      res.json({
+        status: {
+          branch,
+          commitHash,
+          commitMessage,
+          commitDate,
+          remoteUrl,
+          behindCount,
+          canCheckRemote,
+          message,
+        } satisfies GitSyncStatus,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Git status unavailable' });
+    }
+  });
+
+  router.post('/git-sync', (_req, res) => {
+    const root = getWorkspaceRoot();
+    const logLines: string[] = [];
+    try {
+      const bak = performBackup(db, 'DB', 'MANUAL');
+      logLines.push(`1. Pre-sync safety DB backup created: ${bak.fileName}`);
+    } catch (err) {
+      logLines.push(`1. Backup warning: ${err instanceof Error ? err.message : 'skipped'}`);
+    }
+
+    try {
+      const pullOut = execFileSync('git', ['pull', 'origin', 'main'], {
+        cwd: root,
+        encoding: 'utf8',
+        timeout: 25000,
+      }).trim();
+      logLines.push(`2. git pull origin main:\n${pullOut}`);
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        logs: [...logLines, `Git pull failed: ${err instanceof Error ? err.message : 'Unknown error'}`],
+      });
+      return;
+    }
+
+    const ubuntuScript = path.join(root, 'scripts', 'update-ubuntu.sh');
+    if (process.platform === 'linux' && fs.existsSync(ubuntuScript)) {
+      try {
+        const child = spawn('bash', ['-c', `sed -i 's/\\r$//' "${ubuntuScript}" && bash "${ubuntuScript}"`], {
+          cwd: root,
+          detached: true,
+          stdio: 'ignore',
+        });
+        child.unref();
+        logLines.push('3. Triggered Ubuntu rebuild & service restart in background (server will reconnect in ~15-30s).');
+      } catch (err) {
+        logLines.push(`3. Background restart warning: ${err instanceof Error ? err.message : 'Manual restart needed'}`);
+      }
+    } else {
+      logLines.push(
+        '3. Code pulled from Git. On non-Linux dev host, run npm run build and restart API/Web if needed.'
+      );
+    }
+
+    res.json({ ok: true, logs: logLines });
   });
 
   return router;

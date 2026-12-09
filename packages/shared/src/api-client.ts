@@ -13,6 +13,7 @@ import type {
   DiagnosisReport,
   DiningTable,
   DishIngredient,
+  GitSyncStatus,
   IdCardTemplate,
   KitchenStation,
   KotStatus,
@@ -25,7 +26,9 @@ import type {
   PrinterProfile,
   PrintJobRecord,
   RestaurantOrder,
+  StaffAccountSummary,
   StaffActivityLog,
+  StaffAdvanceRecord,
   StaffEfficiencyMetric,
   StaffPayrollRecord,
   StaffRole,
@@ -341,6 +344,8 @@ export class RestaurantApiClient {
     emergencyContact?: string;
     joiningDate: string;
     baseSalaryCents: number;
+    salaryType?: 'MONTHLY' | 'DAILY';
+    dailySalaryCents?: number;
     bankAccount?: string;
     pinCode?: string;
     patternCode?: string;
@@ -362,6 +367,8 @@ export class RestaurantApiClient {
       emergencyContact: string;
       joiningDate: string;
       baseSalaryCents: number;
+      salaryType: 'MONTHLY' | 'DAILY';
+      dailySalaryCents: number;
       bankAccount: string;
       isActive: boolean;
       email: string;
@@ -1089,5 +1096,45 @@ export class RestaurantApiClient {
         body: JSON.stringify(input),
       }
     );
+  }
+
+  getStaffAdvances(staffId?: string): Promise<{ advances: StaffAdvanceRecord[] }> {
+    const qs = staffId ? `?staffId=${encodeURIComponent(staffId)}` : '';
+    return this.request<{ advances: StaffAdvanceRecord[] }>(`/admin/staff-advances${qs}`);
+  }
+
+  createStaffAdvance(input: {
+    staffId: string;
+    amountCents: number;
+    paymentMode?: 'BANK' | 'UPI' | 'CASH';
+    notes?: string;
+    givenAt?: string;
+  }): Promise<{ advance: StaffAdvanceRecord }> {
+    return this.request<{ advance: StaffAdvanceRecord }>('/admin/staff-advances', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  deleteStaffAdvance(id: string): Promise<{ deleted: boolean }> {
+    return this.request<{ deleted: boolean }>(`/admin/staff-advances/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  getStaffAccountSummary(): Promise<{ summaries: StaffAccountSummary[] }> {
+    return this.request<{ summaries: StaffAccountSummary[] }>('/admin/staff-account-summary');
+  }
+
+  getGitSyncStatus(fetchRemote = false): Promise<{ status: GitSyncStatus }> {
+    return this.request<{ status: GitSyncStatus }>(
+      `/admin/system/git-status${fetchRemote ? '?fetch=1' : ''}`
+    );
+  }
+
+  triggerGitSync(): Promise<{ ok: boolean; logs: string[] }> {
+    return this.request<{ ok: boolean; logs: string[] }>('/admin/system/git-sync', {
+      method: 'POST',
+    });
   }
 }

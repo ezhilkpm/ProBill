@@ -47,6 +47,16 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS staff_advances (
+      id TEXT PRIMARY KEY,
+      staff_id TEXT NOT NULL REFERENCES staff_users(id) ON DELETE CASCADE,
+      amount_cents INTEGER NOT NULL,
+      payment_mode TEXT NOT NULL DEFAULT 'CASH',
+      notes TEXT NOT NULL DEFAULT '',
+      given_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS dining_tables (
       id TEXT PRIMARY KEY,
       table_number TEXT UNIQUE NOT NULL,
@@ -413,6 +423,8 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
     "ALTER TABLE staff_users ADD COLUMN emergency_contact TEXT NOT NULL DEFAULT '';",
     "ALTER TABLE staff_users ADD COLUMN joining_date TEXT NOT NULL DEFAULT '';",
     'ALTER TABLE staff_users ADD COLUMN base_salary_cents INTEGER NOT NULL DEFAULT 0;',
+    "ALTER TABLE staff_users ADD COLUMN salary_type TEXT NOT NULL DEFAULT 'MONTHLY';",
+    'ALTER TABLE staff_users ADD COLUMN daily_salary_cents INTEGER NOT NULL DEFAULT 0;',
     "ALTER TABLE staff_users ADD COLUMN bank_account TEXT NOT NULL DEFAULT '';",
     'ALTER TABLE staff_users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;',
     "ALTER TABLE menu_items ADD COLUMN kitchen_station TEXT NOT NULL DEFAULT 'Main Kitchen';",

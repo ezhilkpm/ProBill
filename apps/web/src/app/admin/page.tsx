@@ -17,6 +17,7 @@ import {
   type DiagnosisReport,
   type DiningTable,
   type DishIngredient,
+  type GitSyncStatus,
   type KitchenStation,
   type MenuCategory,
   type MenuItem,
@@ -25,7 +26,9 @@ import {
   type PrinterProfile,
   type PrintLanguage,
   type RestaurantOrder,
+  type StaffAccountSummary,
   type StaffActivityLog,
+  type StaffAdvanceRecord,
   type StaffEfficiencyMetric,
   type StaffPayrollRecord,
   type StaffRole,
@@ -50,7 +53,8 @@ type AdminTab =
   | 'mobile'
   | 'tv'
   | 'simulation'
-  | 'backup';
+  | 'backup'
+  | 'sync';
 
 function readImageAsDataUrl(file: File, maxDim = 512): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -162,10 +166,24 @@ export default function AdminPage() {
   const [stfEmergency, setStfEmergency] = useState('');
   const [stfJoiningDate, setStfJoiningDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [stfSalary, setStfSalary] = useState('18000');
+  const [stfSalaryType, setStfSalaryType] = useState<'MONTHLY' | 'DAILY'>('MONTHLY');
+  const [stfDailySalary, setStfDailySalary] = useState('600');
   const [stfBank, setStfBank] = useState('');
   const [stfPin, setStfPin] = useState('1234');
   const [stfPattern, setStfPattern] = useState('1-2-3-6');
   const [stfError, setStfError] = useState<string | null>(null);
+
+  const [staffAdvances, setStaffAdvances] = useState<StaffAdvanceRecord[]>([]);
+  const [staffSummaries, setStaffSummaries] = useState<StaffAccountSummary[]>([]);
+  const [advStaffId, setAdvStaffId] = useState('');
+  const [advAmount, setAdvAmount] = useState('');
+  const [advMode, setAdvMode] = useState<'CASH' | 'UPI' | 'BANK'>('CASH');
+  const [advDate, setAdvDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [advNotes, setAdvNotes] = useState('');
+
+  const [gitStatus, setGitStatus] = useState<GitSyncStatus | null>(null);
+  const [gitSyncLogs, setGitSyncLogs] = useState<string[]>([]);
+  const [gitSyncBusy, setGitSyncBusy] = useState(false);
 
   const [editingStaff, setEditingStaff] = useState<StaffUser | null>(null);
   const [editStaffPassword, setEditStaffPassword] = useState('');
@@ -211,11 +229,17 @@ export default function AdminPage() {
     if (!payStaffId && sRes.staff.length > 0) {
       setPayStaffId(sRes.staff[0].id);
     }
+    if (!advStaffId && sRes.staff.length > 0) {
+      setAdvStaffId(sRes.staff[0].id);
+    }
     Promise.all([
       api.getSystemBackups().catch(() => null),
       api.getApkBuildStatus().catch(() => null),
       api.getPrinterProfiles().catch(() => null),
-    ]).then(([bkRes, apkRes, prtRes]) => {
+      api.getStaffAdvances().catch(() => null),
+      api.getStaffAccountSummary().catch(() => null),
+      api.getGitSyncStatus(false).catch(() => null),
+    ]).then(([bkRes, apkRes, prtRes, advRes, sumRes, gitRes]) => {
       if (bkRes) {
         setBackups(bkRes.backups);
         setBackupSettings(bkRes.settings);
@@ -226,8 +250,17 @@ export default function AdminPage() {
       if (prtRes) {
         setPrinterProfiles(prtRes.printers);
       }
+      if (advRes) {
+        setStaffAdvances(advRes.advances);
+      }
+      if (sumRes) {
+        setStaffSummaries(sumRes.summaries);
+      }
+      if (gitRes) {
+        setGitStatus(gitRes.status);
+      }
     });
-  }, [api, payStaffId, logStaffFilter, newIngId]);
+  }, [api, payStaffId, advStaffId, logStaffFilter, newIngId]);
 
   useEffect(() => {
     void loadAll();
@@ -582,6 +615,12 @@ export default function AdminPage() {
             {sideNavBtn('mobile', '📱 Mobile App & Export')}
             {sideNavBtn('simulation', '🧪 Live Simulation')}
             {sideNavBtn('backup', '🛡️ Backup & Diagnosis')}
+            {sideNavBtn(
+              'sync',
+              '🔄 Live Developer Sync',
+              gitStatus?.behindCount && gitStatus.behindCount > 0 ? `${gitStatus.behindCount} New` : undefined,
+              gitStatus?.behindCount && gitStatus.behindCount > 0 ? 'danger' : 'neutral'
+            )}
           </div>
         </aside>
 
@@ -716,6 +755,93 @@ export default function AdminPage() {
               </div>
             </div>
           )}
+
+      {tab === 'sync' && (
+        <div className="no-print" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 20 }}>🔄 Live Sync with Developer (Git Update &amp; Server Restart)</h2>
+                <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
+                  Pull latest developer code from Git (`origin/main`), take an automatic DB safety backup, rebuild, and restart the live web &amp; API services.
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  disabled={gitSyncBusy}
+                  className="btn btn-secondary"
+                  onClick={async () => {
+                    setGitSyncBusy(true);
+                    try {
+                      const res = await api.getGitSyncStatus(true);
+                      setGitStatus(res.status);
+                      notify(res.status.message || 'Checked developer Git status');
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Unable to check remote Git');
+                    } finally {
+                      setGitSyncBusy(false);
+                    }
+                  }}
+                >
+                  {gitSyncBusy ? 'Checking...' : '🔍 Check Developer Updates'}
+                </button>
+                <button
+                  type="button"
+                  disabled={gitSyncBusy}
+                  className="btn btn-primary"
+                  onClick={async () => {
+                    setGitSyncBusy(true);
+                    try {
+                      const res = await api.triggerGitSync();
+                      setGitSyncLogs(res.logs);
+                      const statusRes = await api.getGitSyncStatus(false).catch(() => null);
+                      if (statusRes) setGitStatus(statusRes.status);
+                      notify('✅ Pulled developer update & triggered live server sync!');
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Git sync failed');
+                    } finally {
+                      setGitSyncBusy(false);
+                    }
+                  }}
+                >
+                  {gitSyncBusy ? 'Syncing...' : '🚀 Pull Update & Restart Live Server'}
+                </button>
+              </div>
+            </div>
+
+            {gitStatus && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, padding: 12, borderRadius: 8, background: '#f7fafa', border: '1px solid var(--amz-border)' }}>
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--amz-muted)', fontWeight: 700 }}>BRANCH &amp; COMMIT</div>
+                  <div style={{ fontWeight: 800 }}>{gitStatus.branch} · <code>{gitStatus.commitHash}</code></div>
+                  <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>{gitStatus.commitMessage}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--amz-muted)', fontWeight: 700 }}>REMOTE GIT</div>
+                  <div style={{ fontSize: 12, wordBreak: 'break-all' }}>{gitStatus.remoteUrl || 'Not configured'}</div>
+                  <div style={{ fontSize: 11, color: 'var(--amz-muted)' }}>Last Commit: {gitStatus.commitDate}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: 'var(--amz-muted)', fontWeight: 700 }}>SYNC STATUS</div>
+                  <div style={{ fontWeight: 800, color: gitStatus.behindCount > 0 ? '#b12704' : '#007600' }}>
+                    {gitStatus.behindCount > 0
+                      ? `⬇️ ${gitStatus.behindCount} update(s) waiting`
+                      : '✅ Up to date'}
+                  </div>
+                  {gitStatus.message && <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>{gitStatus.message}</div>}
+                </div>
+              </div>
+            )}
+
+            {gitSyncLogs.length > 0 && (
+              <pre style={{ margin: 0, padding: 12, borderRadius: 8, background: '#131921', color: '#e2e8f0', fontSize: 12, overflowX: 'auto', whiteSpace: 'pre-wrap' }}>
+                {gitSyncLogs.join('\n\n')}
+              </pre>
+            )}
+          </div>
+        </div>
+      )}
 
       {tab === 'setup' && billForm && (
         <div className="card no-print" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -2523,6 +2649,8 @@ export default function AdminPage() {
                   emergencyContact: stfEmergency,
                   joiningDate: stfJoiningDate,
                   baseSalaryCents: Math.round(Number(stfSalary || 0) * 100),
+                  salaryType: stfSalaryType,
+                  dailySalaryCents: Math.round(Number(stfDailySalary || 0) * 100),
                   bankAccount: stfBank,
                   pinCode: stfPin,
                   patternCode: stfPattern,
@@ -2584,8 +2712,19 @@ export default function AdminPage() {
                 <input className="input" type="date" value={stfJoiningDate} onChange={(e) => setStfJoiningDate(e.target.value)} />
               </label>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Salary Type:
+                <select className="input" value={stfSalaryType} onChange={(e) => setStfSalaryType(e.target.value as 'MONTHLY' | 'DAILY')}>
+                  <option value="MONTHLY">Monthly Salary</option>
+                  <option value="DAILY">Daily Wage (Per Day)</option>
+                </select>
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
                 Monthly Salary (₹):
                 <input className="input" type="number" value={stfSalary} onChange={(e) => setStfSalary(e.target.value)} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Daily Salary Rate (₹/day):
+                <input className="input" type="number" value={stfDailySalary} onChange={(e) => setStfDailySalary(e.target.value)} />
               </label>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
                 Bank A/C or UPI:
@@ -2674,6 +2813,133 @@ export default function AdminPage() {
             ))}
           </div>
 
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <h2 style={{ margin: 0, fontSize: 18 }}>📊 Staff Salary, Advance &amp; Pending Accounts Summary</h2>
+            {staffSummaries.length === 0 ? (
+              <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>No staff summary available yet.</div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ textAlign: 'left', borderBottom: '2px solid #eee' }}>
+                      <th style={{ padding: '8px 6px' }}>Staff Name &amp; Role</th>
+                      <th style={{ padding: '8px 6px' }}>Salary Plan</th>
+                      <th style={{ padding: '8px 6px' }}>Total Earned</th>
+                      <th style={{ padding: '8px 6px' }}>Advances Taken</th>
+                      <th style={{ padding: '8px 6px' }}>Paid Slips</th>
+                      <th style={{ padding: '8px 6px' }}>Pending Slips</th>
+                      <th style={{ padding: '8px 6px' }}>Net Balance Due</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {staffSummaries.map((sum) => (
+                      <tr key={sum.staffId} style={{ borderBottom: '1px solid #eee' }}>
+                        <td style={{ padding: '8px 6px', fontWeight: 700 }}>
+                          {sum.staffName} <span style={{ color: 'var(--amz-muted)', fontWeight: 500 }}>({sum.staffRole})</span>
+                        </td>
+                        <td style={{ padding: '8px 6px' }}>
+                          {sum.salaryType === 'DAILY'
+                            ? `${formatCurrency(sum.dailySalaryCents)} / day`
+                            : `${formatCurrency(sum.baseSalaryCents)} / mo`}
+                        </td>
+                        <td style={{ padding: '8px 6px' }}>{formatCurrency(sum.totalEarnedCents)}</td>
+                        <td style={{ padding: '8px 6px', color: '#9a3412', fontWeight: 700 }}>
+                          {formatCurrency(sum.totalAdvanceCents)}
+                        </td>
+                        <td style={{ padding: '8px 6px', color: '#007600' }}>{formatCurrency(sum.totalPaidCents)}</td>
+                        <td style={{ padding: '8px 6px' }}>{formatCurrency(sum.pendingPayCents)}</td>
+                        <td style={{ padding: '8px 6px', fontWeight: 800, color: sum.netBalanceDueCents > 0 ? '#b12704' : '#007600' }}>
+                          {formatCurrency(sum.netBalanceDueCents)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const amt = Math.round(Number(advAmount || 0) * 100);
+              if (!advStaffId || amt <= 0) return;
+              await api.createStaffAdvance({
+                staffId: advStaffId,
+                amountCents: amt,
+                paymentMode: advMode,
+                givenAt: advDate,
+                notes: advNotes,
+              });
+              setAdvAmount('');
+              setAdvNotes('');
+              await loadAll();
+              notify('Staff advance payment recorded!');
+            }}
+            className="card"
+            style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+          >
+            <h2 style={{ margin: 0, fontSize: 18 }}>💵 Record Staff Advance Payment</h2>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Staff Member
+                <select className="input" value={advStaffId} onChange={(e) => setAdvStaffId(e.target.value)}>
+                  {staffList.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.role})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Advance Amount (₹)
+                <input className="input" type="number" min="1" placeholder="e.g. 1000" value={advAmount} onChange={(e) => setAdvAmount(e.target.value)} required />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Payment Mode
+                <select className="input" value={advMode} onChange={(e) => setAdvMode(e.target.value as 'CASH' | 'UPI' | 'BANK')}>
+                  <option value="CASH">Cash</option>
+                  <option value="UPI">UPI</option>
+                  <option value="BANK">Bank Transfer</option>
+                </select>
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Date Given
+                <input className="input" type="date" value={advDate} onChange={(e) => setAdvDate(e.target.value)} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Notes / Reason
+                <input className="input" placeholder="e.g. Mid-month advance" value={advNotes} onChange={(e) => setAdvNotes(e.target.value)} />
+              </label>
+            </div>
+            <button type="submit" className="btn btn-secondary" style={{ width: 'fit-content' }}>
+              + Save Advance Payment
+            </button>
+            {staffAdvances.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+                <strong style={{ fontSize: 13 }}>Recent Advances ({staffAdvances.length})</strong>
+                {staffAdvances.slice(0, 8).map((a) => (
+                  <div key={a.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, padding: '5px 8px', background: '#f7fafa', borderRadius: 6 }}>
+                    <span>
+                      <strong>{a.staffName}</strong> · {a.givenAt} · {formatCurrency(a.amountCents)} ({a.paymentMode}) {a.notes ? `· ${a.notes}` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: 11, color: '#b12704', padding: '2px 8px' }}
+                      onClick={async () => {
+                        await api.deleteStaffAdvance(a.id);
+                        await loadAll();
+                      }}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </form>
+
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -2697,24 +2963,45 @@ export default function AdminPage() {
             style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
           >
             <h2 style={{ margin: 0, fontSize: 18 }}>💸 Generate Staff Payroll</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
-              <select className="input" value={payStaffId} onChange={(e) => setPayStaffId(e.target.value)}>
-                {staffList.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({formatCurrency(s.baseSalaryCents || 0)})
-                  </option>
-                ))}
-              </select>
-              <input className="input" type="month" value={payMonth} onChange={(e) => setPayMonth(e.target.value)} />
-              <input className="input" type="number" min="0" max="31" placeholder="Days Worked" value={payDays} onChange={(e) => setPayDays(e.target.value)} />
-              <input className="input" type="number" min="0" placeholder="Bonus (₹)" value={payBonus} onChange={(e) => setPayBonus(e.target.value)} />
-              <input className="input" type="number" min="0" placeholder="Deductions (₹)" value={payDeduct} onChange={(e) => setPayDeduct(e.target.value)} />
-              <select className="input" value={payMode} onChange={(e) => setPayMode(e.target.value as 'UPI' | 'BANK' | 'CASH')}>
-                <option value="UPI">UPI</option>
-                <option value="BANK">Bank Transfer</option>
-                <option value="CASH">Cash</option>
-              </select>
-              <input className="input" placeholder="Notes (optional)" value={payNotes} onChange={(e) => setPayNotes(e.target.value)} />
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: 10 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Staff Member
+                <select className="input" value={payStaffId} onChange={(e) => setPayStaffId(e.target.value)}>
+                  {staffList.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.salaryType === 'DAILY' ? `${formatCurrency(s.dailySalaryCents || 0)}/day` : `${formatCurrency(s.baseSalaryCents || 0)}/mo`})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Salary Month
+                <input className="input" type="month" value={payMonth} onChange={(e) => setPayMonth(e.target.value)} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Days Worked
+                <input className="input" type="number" min="0" max="31" placeholder="Days Worked" value={payDays} onChange={(e) => setPayDays(e.target.value)} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Bonus / Overtime (₹)
+                <input className="input" type="number" min="0" placeholder="Bonus (₹)" value={payBonus} onChange={(e) => setPayBonus(e.target.value)} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Advance / Deductions (₹)
+                <input className="input" type="number" min="0" placeholder="Deductions (₹)" value={payDeduct} onChange={(e) => setPayDeduct(e.target.value)} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Payment Mode
+                <select className="input" value={payMode} onChange={(e) => setPayMode(e.target.value as 'UPI' | 'BANK' | 'CASH')}>
+                  <option value="UPI">UPI</option>
+                  <option value="BANK">Bank Transfer</option>
+                  <option value="CASH">Cash</option>
+                </select>
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Remarks / Notes
+                <input className="input" placeholder="Notes (optional)" value={payNotes} onChange={(e) => setPayNotes(e.target.value)} />
+              </label>
             </div>
             <button type="submit" className="btn btn-primary" style={{ width: 'fit-content' }}>
               Generate Salary Record
@@ -2726,47 +3013,62 @@ export default function AdminPage() {
             {payrollList.length === 0 ? (
               <div style={{ color: 'var(--amz-muted)', fontSize: 13 }}>No payroll records generated yet.</div>
             ) : (
-              payrollList.map((p) => (
-                <div
-                  key={p.id}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    borderBottom: '1px solid #eee',
-                    paddingBottom: 8,
-                    gap: 10,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div>
-                    <div style={{ fontWeight: 700 }}>
-                      {p.staffName} ({p.staffRole}) · {p.payMonth} · Aadhar: {p.aadharNumber || '—'}
-                    </div>
-                    <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
-                      Days: {p.daysWorked} · Base: {formatCurrency(p.baseSalaryCents)} · Bonus: +{formatCurrency(p.bonusCents)} · Deduct: -{formatCurrency(p.deductionsCents)} · Mode: {p.paymentMode}
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <strong style={{ fontSize: 16 }}>{formatCurrency(p.netPayCents)}</strong>
-                    {p.status === 'PAID' ? (
-                      <span style={{ color: '#007600', fontWeight: 700, fontSize: 13 }}>✅ PAID</span>
-                    ) : (
-                      <button
-                        onClick={async () => {
-                          await api.markPayrollPaid(p.id);
-                          await loadAll();
-                          notify(`Marked ${p.staffName} salary as PAID`);
-                        }}
-                        className="btn btn-primary"
-                        style={{ fontSize: 12, padding: '5px 12px' }}
-                      >
-                        Mark Paid
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                  <thead>
+                    <tr style={{ textAlign: 'left', borderBottom: '2px solid #eee' }}>
+                      <th style={{ padding: '8px 6px' }}>Staff</th>
+                      <th style={{ padding: '8px 6px' }}>Month</th>
+                      <th style={{ padding: '8px 6px' }}>Days</th>
+                      <th style={{ padding: '8px 6px' }}>Base / Earned</th>
+                      <th style={{ padding: '8px 6px' }}>Bonus</th>
+                      <th style={{ padding: '8px 6px' }}>Deduct</th>
+                      <th style={{ padding: '8px 6px' }}>Net Pay</th>
+                      <th style={{ padding: '8px 6px' }}>Mode</th>
+                      <th style={{ padding: '8px 6px' }}>Status</th>
+                      <th style={{ padding: '8px 6px' }}>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {payrollList.map((p) => (
+                      <tr key={p.id} style={{ borderBottom: '1px solid #eee' }}>
+                        <td style={{ padding: '8px 6px', fontWeight: 700 }}>
+                          {p.staffName} <span style={{ color: 'var(--amz-muted)', fontWeight: 400 }}>({p.staffRole})</span>
+                        </td>
+                        <td style={{ padding: '8px 6px' }}>{p.payMonth}</td>
+                        <td style={{ padding: '8px 6px' }}>{p.daysWorked}</td>
+                        <td style={{ padding: '8px 6px' }}>{formatCurrency(p.baseSalaryCents)}</td>
+                        <td style={{ padding: '8px 6px', color: '#007600' }}>+{formatCurrency(p.bonusCents)}</td>
+                        <td style={{ padding: '8px 6px', color: '#b12704' }}>-{formatCurrency(p.deductionsCents)}</td>
+                        <td style={{ padding: '8px 6px', fontWeight: 800 }}>{formatCurrency(p.netPayCents)}</td>
+                        <td style={{ padding: '8px 6px' }}>{p.paymentMode}</td>
+                        <td style={{ padding: '8px 6px' }}>
+                          {p.status === 'PAID' ? (
+                            <span style={{ color: '#007600', fontWeight: 700 }}>✅ PAID</span>
+                          ) : (
+                            <span style={{ color: '#9a3412', fontWeight: 700 }}>⏳ PENDING</span>
+                          )}
+                        </td>
+                        <td style={{ padding: '8px 6px' }}>
+                          {p.status !== 'PAID' && (
+                            <button
+                              onClick={async () => {
+                                await api.markPayrollPaid(p.id);
+                                await loadAll();
+                                notify(`Marked ${p.staffName} salary as PAID`);
+                              }}
+                              className="btn btn-primary"
+                              style={{ fontSize: 12, padding: '4px 10px' }}
+                            >
+                              Mark Paid
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         </div>
@@ -3346,6 +3648,8 @@ export default function AdminPage() {
                 emergencyContact: editingStaff.emergencyContact || '',
                 joiningDate: editingStaff.joiningDate || '',
                 baseSalaryCents: editingStaff.baseSalaryCents || 0,
+                salaryType: editingStaff.salaryType || 'MONTHLY',
+                dailySalaryCents: editingStaff.dailySalaryCents || 0,
                 bankAccount: editingStaff.bankAccount || '',
                 pinCode: editingStaff.pinCode || '1234',
                 patternCode: editingStaff.patternCode || '1-2-3-6',
@@ -3400,12 +3704,32 @@ export default function AdminPage() {
                 <input className="input" value={editingStaff.aadharNumber || ''} onChange={(e) => setEditingStaff({ ...editingStaff, aadharNumber: e.target.value })} />
               </label>
               <label style={{ fontSize: 12, fontWeight: 700 }}>
+                Salary Type
+                <select
+                  className="input"
+                  value={editingStaff.salaryType || 'MONTHLY'}
+                  onChange={(e) => setEditingStaff({ ...editingStaff, salaryType: e.target.value as 'MONTHLY' | 'DAILY' })}
+                >
+                  <option value="MONTHLY">Monthly Salary</option>
+                  <option value="DAILY">Daily Wage (Per Day)</option>
+                </select>
+              </label>
+              <label style={{ fontSize: 12, fontWeight: 700 }}>
                 Monthly Salary (₹)
                 <input
                   className="input"
                   type="number"
                   value={String((editingStaff.baseSalaryCents || 0) / 100)}
                   onChange={(e) => setEditingStaff({ ...editingStaff, baseSalaryCents: Math.round(Number(e.target.value || 0) * 100) })}
+                />
+              </label>
+              <label style={{ fontSize: 12, fontWeight: 700 }}>
+                Daily Salary Rate (₹/day)
+                <input
+                  className="input"
+                  type="number"
+                  value={String((editingStaff.dailySalaryCents || 0) / 100)}
+                  onChange={(e) => setEditingStaff({ ...editingStaff, dailySalaryCents: Math.round(Number(e.target.value || 0) * 100) })}
                 />
               </label>
               <label style={{ fontSize: 12, fontWeight: 700 }}>

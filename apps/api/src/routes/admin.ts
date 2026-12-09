@@ -10,6 +10,8 @@ import type {
   MenuItem,
   PaymentMethod,
   PaymentOption,
+  StaffAccountSummary,
+  StaffAdvanceRecord,
   StaffPayrollRecord,
   StaffRole,
   StaffUser,
@@ -955,7 +957,7 @@ export function createAdminRouter(db: DatabaseSync): Router {
     const rows = db
       .prepare(
         `SELECT id, email, name, role, phone, aadhar_number, address, emergency_contact,
-                joining_date, base_salary_cents, bank_account, is_active, pin_code, pattern_code, created_at
+                joining_date, base_salary_cents, salary_type, daily_salary_cents, bank_account, is_active, pin_code, pattern_code, created_at
          FROM staff_users ORDER BY created_at ASC`
       )
       .all() as {
@@ -969,6 +971,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
       emergency_contact: string;
       joining_date: string;
       base_salary_cents: number;
+      salary_type?: 'MONTHLY' | 'DAILY';
+      daily_salary_cents?: number;
       bank_account: string;
       is_active: number;
       pin_code?: string;
@@ -987,6 +991,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
       emergencyContact: r.emergency_contact || '',
       joiningDate: r.joining_date || '',
       baseSalaryCents: r.base_salary_cents || 0,
+      salaryType: r.salary_type === 'DAILY' ? 'DAILY' : 'MONTHLY',
+      dailySalaryCents: r.daily_salary_cents || 0,
       bankAccount: r.bank_account || '',
       isActive: Boolean(r.is_active),
       pinCode: r.pin_code || '1234',
@@ -1009,6 +1015,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
       emergencyContact?: string;
       joiningDate?: string;
       baseSalaryCents?: number;
+      salaryType?: 'MONTHLY' | 'DAILY';
+      dailySalaryCents?: number;
       bankAccount?: string;
       pinCode?: string;
       patternCode?: string;
@@ -1035,11 +1043,18 @@ export function createAdminRouter(db: DatabaseSync): Router {
     const now = new Date().toISOString();
     const formattedAadhar = aadharClean ? aadharClean.replace(/(\d{4})(\d{4})(\d{4})/, '$1 $2 $3') : '';
 
+    const salaryType: 'MONTHLY' | 'DAILY' = body.salaryType === 'DAILY' ? 'DAILY' : 'MONTHLY';
+    const dailySalaryCents = Math.max(0, Math.round(Number(body.dailySalaryCents || 0)));
+    const baseSalaryCents = Math.max(
+      0,
+      Math.round(Number(body.baseSalaryCents || (salaryType === 'DAILY' ? dailySalaryCents * 30 : 0)))
+    );
+
     db.prepare(
       `INSERT INTO staff_users (
         id, email, password_hash, name, role, phone, aadhar_number, address,
-        emergency_contact, joining_date, base_salary_cents, bank_account, pin_code, pattern_code, is_active, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+        emergency_contact, joining_date, base_salary_cents, salary_type, daily_salary_cents, bank_account, pin_code, pattern_code, is_active, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
     ).run(
       id,
       normalizedEmail,
@@ -1051,7 +1066,9 @@ export function createAdminRouter(db: DatabaseSync): Router {
       (body.address || '').trim(),
       (body.emergencyContact || '').trim(),
       body.joiningDate || now.slice(0, 10),
-      Math.max(0, Math.round(Number(body.baseSalaryCents || 0))),
+      baseSalaryCents,
+      salaryType,
+      dailySalaryCents,
       (body.bankAccount || '').trim(),
       (body.pinCode || '1234').trim(),
       (body.patternCode || '1-2-3-6').trim(),
@@ -1069,7 +1086,9 @@ export function createAdminRouter(db: DatabaseSync): Router {
         address: (body.address || '').trim(),
         emergencyContact: (body.emergencyContact || '').trim(),
         joiningDate: body.joiningDate || now.slice(0, 10),
-        baseSalaryCents: Math.max(0, Math.round(Number(body.baseSalaryCents || 0))),
+        baseSalaryCents,
+        salaryType,
+        dailySalaryCents,
         bankAccount: (body.bankAccount || '').trim(),
         isActive: true,
         createdAt: now,
@@ -1094,7 +1113,7 @@ export function createAdminRouter(db: DatabaseSync): Router {
     db.prepare(
       `UPDATE staff_users
        SET email = ?, password_hash = ?, name = ?, role = ?, phone = ?, aadhar_number = ?, address = ?, emergency_contact = ?,
-           joining_date = ?, base_salary_cents = ?, bank_account = ?, is_active = ?, pin_code = ?, pattern_code = ?
+           joining_date = ?, base_salary_cents = ?, salary_type = ?, daily_salary_cents = ?, bank_account = ?, is_active = ?, pin_code = ?, pattern_code = ?
        WHERE id = ?`
     ).run(
       nextEmail,
@@ -1107,6 +1126,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
       String(body.emergencyContact?.trim() ?? cur.emergency_contact ?? ''),
       String(body.joiningDate ?? cur.joining_date ?? ''),
       Number(body.baseSalaryCents ?? cur.base_salary_cents ?? 0),
+      String(body.salaryType ?? cur.salary_type ?? 'MONTHLY'),
+      Number(body.dailySalaryCents ?? cur.daily_salary_cents ?? 0),
       String(body.bankAccount?.trim() ?? cur.bank_account ?? ''),
       body.isActive === undefined ? Number(cur.is_active ?? 1) : body.isActive ? 1 : 0,
       String(body.pinCode?.trim() || cur.pin_code || '1234'),
@@ -1127,6 +1148,8 @@ export function createAdminRouter(db: DatabaseSync): Router {
         emergencyContact: String(updated.emergency_contact || ''),
         joiningDate: String(updated.joining_date || ''),
         baseSalaryCents: Number(updated.base_salary_cents || 0),
+        salaryType: updated.salary_type === 'DAILY' ? 'DAILY' : 'MONTHLY',
+        dailySalaryCents: Number(updated.daily_salary_cents || 0),
         bankAccount: String(updated.bank_account || ''),
         isActive: Boolean(updated.is_active),
         pinCode: String(updated.pin_code || '1234'),
@@ -1311,9 +1334,17 @@ export function createAdminRouter(db: DatabaseSync): Router {
     }
 
     const staff = db
-      .prepare('SELECT id, name, role, aadhar_number, base_salary_cents FROM staff_users WHERE id = ?')
+      .prepare('SELECT id, name, role, aadhar_number, base_salary_cents, salary_type, daily_salary_cents FROM staff_users WHERE id = ?')
       .get(body.staffId) as
-      | { id: string; name: string; role: StaffRole; aadhar_number: string; base_salary_cents: number }
+      | {
+          id: string;
+          name: string;
+          role: StaffRole;
+          aadhar_number: string;
+          base_salary_cents: number;
+          salary_type?: 'MONTHLY' | 'DAILY';
+          daily_salary_cents?: number;
+        }
       | undefined;
 
     if (!staff) {
@@ -1322,7 +1353,10 @@ export function createAdminRouter(db: DatabaseSync): Router {
     }
 
     const daysWorked = Math.max(0, Math.min(31, Math.round(Number(body.daysWorked ?? 30))));
-    const proRatedBase = Math.round((staff.base_salary_cents * daysWorked) / 30);
+    const proRatedBase =
+      staff.salary_type === 'DAILY' || (Number(staff.daily_salary_cents || 0) > 0 && staff.base_salary_cents === 0)
+        ? Math.round(Number(staff.daily_salary_cents || 0) * daysWorked)
+        : Math.round((staff.base_salary_cents * daysWorked) / 30);
     const bonusCents = Math.max(0, Math.round(Number(body.bonusCents || 0)));
     const deductionsCents = Math.max(0, Math.round(Number(body.deductionsCents || 0)));
     const netPayCents = Math.max(0, proRatedBase + bonusCents - deductionsCents);
@@ -1408,6 +1442,152 @@ export function createAdminRouter(db: DatabaseSync): Router {
         createdAt: String(r.created_at),
       } satisfies StaffPayrollRecord,
     });
+  });
+
+  router.get('/staff-advances', (req, res) => {
+    const staffId = typeof req.query.staffId === 'string' ? req.query.staffId.trim() : '';
+    const where = staffId ? 'WHERE a.staff_id = ?' : '';
+    const params = staffId ? [staffId] : [];
+    const rows = db
+      .prepare(
+        `SELECT a.*, s.name as staff_name, s.role as staff_role
+         FROM staff_advances a
+         JOIN staff_users s ON s.id = a.staff_id
+         ${where}
+         ORDER BY a.given_at DESC, a.created_at DESC`
+      )
+      .all(...params) as Array<{
+      id: string;
+      staff_id: string;
+      staff_name: string;
+      staff_role: StaffRole;
+      amount_cents: number;
+      payment_mode: 'BANK' | 'UPI' | 'CASH';
+      notes: string;
+      given_at: string;
+      created_at: string;
+    }>;
+
+    const advances: StaffAdvanceRecord[] = rows.map((r) => ({
+      id: r.id,
+      staffId: r.staff_id,
+      staffName: r.staff_name,
+      staffRole: r.staff_role,
+      amountCents: r.amount_cents,
+      paymentMode: r.payment_mode,
+      notes: r.notes || '',
+      givenAt: r.given_at,
+      createdAt: r.created_at,
+    }));
+    res.json({ advances });
+  });
+
+  router.post('/staff-advances', (req, res) => {
+    const body = req.body as {
+      staffId?: string;
+      amountCents?: number;
+      paymentMode?: 'BANK' | 'UPI' | 'CASH';
+      notes?: string;
+      givenAt?: string;
+    };
+    if (!body.staffId || !body.amountCents || Number(body.amountCents) <= 0) {
+      res.status(400).json({ error: 'staffId and positive amountCents are required' });
+      return;
+    }
+    const staff = db
+      .prepare('SELECT id, name, role FROM staff_users WHERE id = ?')
+      .get(body.staffId) as { id: string; name: string; role: StaffRole } | undefined;
+    if (!staff) {
+      res.status(404).json({ error: 'Staff user not found' });
+      return;
+    }
+    const id = `adv_${crypto.randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+    const givenAt = body.givenAt?.trim() || now.slice(0, 10);
+    const amountCents = Math.round(Number(body.amountCents));
+    const paymentMode = body.paymentMode || 'CASH';
+    const notes = (body.notes || '').trim();
+
+    db.prepare(
+      `INSERT INTO staff_advances (id, staff_id, amount_cents, payment_mode, notes, given_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, staff.id, amountCents, paymentMode, notes, givenAt, now);
+
+    res.status(201).json({
+      advance: {
+        id,
+        staffId: staff.id,
+        staffName: staff.name,
+        staffRole: staff.role,
+        amountCents,
+        paymentMode,
+        notes,
+        givenAt,
+        createdAt: now,
+      } satisfies StaffAdvanceRecord,
+    });
+  });
+
+  router.delete('/staff-advances/:id', (req, res) => {
+    db.prepare('DELETE FROM staff_advances WHERE id = ?').run(String(req.params.id));
+    res.json({ deleted: true });
+  });
+
+  router.get('/staff-account-summary', (_req, res) => {
+    const staffRows = db
+      .prepare(
+        `SELECT id, name, role, base_salary_cents, salary_type, daily_salary_cents
+         FROM staff_users ORDER BY name ASC`
+      )
+      .all() as Array<{
+      id: string;
+      name: string;
+      role: StaffRole;
+      base_salary_cents: number;
+      salary_type?: 'MONTHLY' | 'DAILY';
+      daily_salary_cents?: number;
+    }>;
+
+    const payrollAgg = db
+      .prepare(
+        `SELECT staff_id,
+                COALESCE(SUM(net_pay_cents), 0) as total_earned,
+                COALESCE(SUM(CASE WHEN status = 'PAID' THEN net_pay_cents ELSE 0 END), 0) as total_paid,
+                COALESCE(SUM(CASE WHEN status != 'PAID' THEN net_pay_cents ELSE 0 END), 0) as total_pending
+         FROM staff_payroll GROUP BY staff_id`
+      )
+      .all() as Array<{ staff_id: string; total_earned: number; total_paid: number; total_pending: number }>;
+
+    const advanceAgg = db
+      .prepare('SELECT staff_id, COALESCE(SUM(amount_cents), 0) as total_adv FROM staff_advances GROUP BY staff_id')
+      .all() as Array<{ staff_id: string; total_adv: number }>;
+
+    const payMap = new Map(payrollAgg.map((r) => [r.staff_id, r]));
+    const advMap = new Map(advanceAgg.map((r) => [r.staff_id, Number(r.total_adv || 0)]));
+
+    const summaries: StaffAccountSummary[] = staffRows.map((s) => {
+      const p = payMap.get(s.id);
+      const totalEarnedCents = Number(p?.total_earned || 0);
+      const totalPaidCents = Number(p?.total_paid || 0);
+      const pendingPayCents = Number(p?.total_pending || 0);
+      const totalAdvanceCents = advMap.get(s.id) || 0;
+      const netBalanceDueCents = Math.max(0, pendingPayCents - totalAdvanceCents);
+      return {
+        staffId: s.id,
+        staffName: s.name,
+        staffRole: s.role,
+        salaryType: s.salary_type === 'DAILY' ? 'DAILY' : 'MONTHLY',
+        baseSalaryCents: Number(s.base_salary_cents || 0),
+        dailySalaryCents: Number(s.daily_salary_cents || 0),
+        totalEarnedCents,
+        totalAdvanceCents,
+        totalPaidCents,
+        pendingPayCents,
+        netBalanceDueCents,
+      };
+    });
+
+    res.json({ summaries });
   });
 
   router.post('/menu/bulk', (req, res) => {

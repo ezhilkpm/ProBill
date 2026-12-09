@@ -11,11 +11,50 @@ export interface StaffUser {
   emergencyContact?: string;
   joiningDate?: string;
   baseSalaryCents?: number;
+  salaryType?: 'MONTHLY' | 'DAILY';
+  dailySalaryCents?: number;
   bankAccount?: string;
   isActive?: boolean;
   pinCode?: string;
   patternCode?: string;
   createdAt: string;
+}
+
+export interface StaffAdvanceRecord {
+  id: string;
+  staffId: string;
+  staffName: string;
+  staffRole: StaffRole;
+  amountCents: number;
+  paymentMode: 'BANK' | 'UPI' | 'CASH';
+  notes: string;
+  givenAt: string;
+  createdAt: string;
+}
+
+export interface StaffAccountSummary {
+  staffId: string;
+  staffName: string;
+  staffRole: StaffRole;
+  salaryType: 'MONTHLY' | 'DAILY';
+  baseSalaryCents: number;
+  dailySalaryCents: number;
+  totalEarnedCents: number;
+  totalAdvanceCents: number;
+  totalPaidCents: number;
+  pendingPayCents: number;
+  netBalanceDueCents: number;
+}
+
+export interface GitSyncStatus {
+  branch: string;
+  commitHash: string;
+  commitMessage: string;
+  commitDate: string;
+  remoteUrl: string;
+  behindCount: number;
+  canCheckRemote: boolean;
+  message?: string;
 }
 
 export interface StaffPayrollRecord {
