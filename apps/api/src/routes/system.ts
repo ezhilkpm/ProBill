@@ -1354,6 +1354,35 @@ export function createSystemRouter(db: DatabaseSync): Router {
         `INSERT INTO bill_counters (counter_key, last_seq) VALUES (?, ?)
          ON CONFLICT(counter_key) DO UPDATE SET last_seq = excluded.last_seq`
       ).run(`BILL-${curYy}`, seq);
+
+      // Deduct mapped recipe ingredients for simulated sales
+      const simIngRows = db
+        .prepare(
+          `SELECT mii.ingredient_id, SUM(mii.qty_per_portion * oi.quantity) as total_deduct
+           FROM order_items oi
+           JOIN menu_item_ingredients mii ON mii.menu_item_id = oi.menu_item_id
+           WHERE oi.order_id LIKE ?
+           GROUP BY mii.ingredient_id`
+        )
+        .all(`sim_${batchTag}_%`) as Array<{ ingredient_id: string; total_deduct: number }>;
+      const updSimIng = db.prepare('UPDATE ingredients SET current_qty = MAX(0, current_qty - ?) WHERE id = ?');
+      const insSimMove = db.prepare(
+        'INSERT INTO stock_movements (id, ingredient_id, movement_type, qty_delta, notes, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+      );
+      const simNow = new Date().toISOString();
+      for (const si of simIngRows) {
+        if (si.total_deduct > 0) {
+          updSimIng.run(si.total_deduct, si.ingredient_id);
+          insSimMove.run(
+            `sm_${crypto.randomUUID().slice(0, 8)}`,
+            si.ingredient_id,
+            'CONSUME',
+            -si.total_deduct,
+            `Simulation stock deduction (${batchTag})`,
+            simNow
+          );
+        }
+      }
       db.exec('COMMIT');
     } catch (err) {
       db.exec('ROLLBACK');

@@ -846,16 +846,35 @@ export default function StockPage() {
                   <strong>Plan Date:</strong>
                   <input type="date" className="input" style={{ width: 'auto' }} value={planDate} onChange={(e) => setPlanDate(e.target.value)} />
                 </div>
-                <button
-                  onClick={async () => {
-                    const res = await api.syncStockAvailability();
-                    await loadAll();
-                    notify(`Synced menu availability (${res.updatedCount} item(s) updated from Stock)!`);
-                  }}
-                  className="btn btn-primary"
-                >
-                  🔄 Sync Available / Out-of-Stock to Menu
-                </button>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    disabled={aiBusyId === '__ALL__'}
+                    onClick={async () => {
+                      setAiBusyId('__ALL__');
+                      try {
+                        const res = await api.prepareAllMissingRecipes();
+                        await loadAll();
+                        notify(`🤖 AI prepared ingredients for ${res.preparedDishesCount} dish(es)!`);
+                      } finally {
+                        setAiBusyId(null);
+                      }
+                    }}
+                    className="btn btn-secondary"
+                  >
+                    {aiBusyId === '__ALL__' ? '🤖 Preparing All...' : '🤖 AI Prepare All Missing Dishes'}
+                  </button>
+                  <button
+                    onClick={async () => {
+                      const res = await api.syncStockAvailability();
+                      await loadAll();
+                      notify(`Synced menu availability (${res.updatedCount} item(s) updated from Stock)!`);
+                    }}
+                    className="btn btn-primary"
+                  >
+                    🔄 Sync Available / Out-of-Stock to Menu
+                  </button>
+                </div>
               </div>
 
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>

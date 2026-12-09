@@ -547,6 +547,12 @@ export class RestaurantApiClient {
     });
   }
 
+  prepareAllMissingRecipes(): Promise<{ preparedDishesCount: number }> {
+    return this.request<{ preparedDishesCount: number }>('/stock/prepare-all-recipes', {
+      method: 'POST',
+    });
+  }
+
   pushDailyPlanToRestock(date?: string): Promise<{
     pushedCount: number;
     items: Array<{

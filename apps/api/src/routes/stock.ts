@@ -982,6 +982,42 @@ export function createStockRouter(db: DatabaseSync): Router {
     res.json({ updatedCount, plan: buildDailyPlan(db, today) });
   });
 
+  router.post('/prepare-all-recipes', async (_req, res) => {
+    const missing = db
+      .prepare(
+        `SELECT m.id, m.name, m.description
+         FROM menu_items m
+         WHERE NOT EXISTS (SELECT 1 FROM menu_item_ingredients mii WHERE mii.menu_item_id = m.id)
+         ORDER BY m.name ASC`
+      )
+      .all() as Array<{ id: string; name: string; description?: string }>;
+
+    let preparedDishesCount = 0;
+    for (const item of missing) {
+      const ai = await generateWithGeminiOrFallback(item.name, item.description || '');
+      for (const gen of ai.items) {
+        let ing = db.prepare('SELECT id FROM ingredients WHERE LOWER(name) = LOWER(?)').get(gen.name.trim()) as
+          | { id: string }
+          | undefined;
+        if (!ing) {
+          const newIngId = `ing_${crypto.randomUUID().slice(0, 8)}`;
+          db.prepare(
+            'INSERT INTO ingredients (id, name, unit, current_qty, min_stock_qty, cost_per_unit_cents) VALUES (?, ?, ?, ?, ?, 0)'
+          ).run(newIngId, gen.name.trim(), gen.unit || 'g', 1000, 200);
+          ing = { id: newIngId };
+        }
+        db.prepare(
+          `INSERT INTO menu_item_ingredients (id, menu_item_id, ingredient_id, qty_per_portion)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(menu_item_id, ingredient_id) DO UPDATE SET qty_per_portion = excluded.qty_per_portion`
+        ).run(`rec_${crypto.randomUUID().slice(0, 8)}`, item.id, ing.id, Math.max(0.01, Number(gen.qtyPerPortion)));
+      }
+      preparedDishesCount++;
+    }
+
+    res.json({ preparedDishesCount });
+  });
+
   router.post('/push-plan-restock', (req, res) => {
     const { date } = (req.body || {}) as { date?: string };
     const planDate = date || new Date().toISOString().slice(0, 10);
