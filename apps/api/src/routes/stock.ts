@@ -318,8 +318,7 @@ export function createStockRouter(db: DatabaseSync): Router {
     const ingredients: StockIngredient[] = ings.map((i) => {
       const override = Number(i.daily_usage_override || 0);
       const planned = plannedMap.get(i.id) || 0;
-      const consumed = consumeMap.get(i.id) || 0;
-      const rawDaily = override > 0 ? override : planned > 0 ? planned : consumed;
+      const rawDaily = override > 0 ? override : planned;
       const dailyUsageQty = Math.round(rawDaily * 100) / 100;
       const autoMinQty = dailyUsageQty > 0 ? Math.round(dailyUsageQty * minDays * 100) / 100 : i.min_stock_qty;
       const autoMaxQty =
