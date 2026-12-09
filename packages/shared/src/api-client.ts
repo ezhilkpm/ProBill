@@ -1174,6 +1174,10 @@ export class RestaurantApiClient {
     });
   }
 
+  getGitSyncLog(): Promise<{ log: string; completed: boolean }> {
+    return this.request<{ log: string; completed: boolean }>('/admin/system/git-sync-log');
+  }
+
   getMyAttendance(): Promise<{ activeShift: StaffAttendanceRecord | null; todayLogs: StaffAttendanceRecord[] }> {
     return this.request('/pos/attendance/me');
   }

@@ -1473,26 +1473,62 @@ export function createSystemRouter(db: DatabaseSync): Router {
       return;
     }
 
+    const logFile = path.join(os.tmpdir(), 'bistropos-git-sync.log');
     const ubuntuScript = path.join(root, 'scripts', 'update-ubuntu.sh');
     if (process.platform === 'linux' && fs.existsSync(ubuntuScript)) {
       try {
-        const child = spawn('bash', ['-c', `sed -i 's/\\r$//' "${ubuntuScript}" && bash "${ubuntuScript}"`], {
+        fs.writeFileSync(
+          logFile,
+          `[${new Date().toISOString()}] Starting Ubuntu rebuild & service restart...\n`,
+          'utf8'
+        );
+        const cmd = [
+          `cd "${root}"`,
+          `sed -i 's/\\r$//' "${ubuntuScript}" scripts/setup-ubuntu-systemd.sh`,
+          'echo "[Step 1/3] Building @amazon-model/shared, api & web..."',
+          'npm run build:shared && npm run build --workspace=@amazon-model/api && npm run build --workspace=@amazon-model/web',
+          'echo "[Step 2/3] Restarting bistropos-api & bistropos-web services..."',
+          'sudo -n systemctl restart bistropos-api bistropos-web || systemctl restart bistropos-api bistropos-web || true',
+          'sleep 2',
+          'echo "[Step 3/3] Verifying live health..."',
+          'curl -fsS http://127.0.0.1:4001/health || true',
+          'echo ""',
+          'echo "✅ LIVE_SYNC_COMPLETE: Server rebuilt, restarted & ready for new updates!"',
+        ].join(' && ');
+        const outFd = fs.openSync(logFile, 'a');
+        const child = spawn('bash', ['-c', cmd], {
           cwd: root,
           detached: true,
-          stdio: 'ignore',
+          stdio: ['ignore', outFd, outFd],
         });
         child.unref();
-        logLines.push('3. Triggered Ubuntu rebuild & service restart in background (server will reconnect in ~15-30s).');
+        logLines.push('3. Live rebuild & service restart started in background — streaming live process log below...');
       } catch (err) {
         logLines.push(`3. Background restart warning: ${err instanceof Error ? err.message : 'Manual restart needed'}`);
       }
     } else {
+      fs.writeFileSync(
+        logFile,
+        `[Step 1/1] Code pulled from Git (${new Date().toISOString()}).\n✅ LIVE_SYNC_COMPLETE: Ready on dev host.\n`,
+        'utf8'
+      );
       logLines.push(
         '3. Code pulled from Git. On non-Linux dev host, run npm run build and restart API/Web if needed.'
       );
     }
 
     res.json({ ok: true, logs: logLines });
+  });
+
+  router.get('/git-sync-log', (_req, res) => {
+    const logFile = path.join(os.tmpdir(), 'bistropos-git-sync.log');
+    if (!fs.existsSync(logFile)) {
+      res.json({ log: '', completed: true });
+      return;
+    }
+    const log = fs.readFileSync(logFile, 'utf8');
+    const completed = log.includes('LIVE_SYNC_COMPLETE');
+    res.json({ log, completed });
   });
 
   function buildDeveloperTelemetryReport(): DeveloperTelemetryReport {

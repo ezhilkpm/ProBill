@@ -104,6 +104,12 @@ sudo systemctl daemon-reload
 sudo systemctl enable bistropos-api bistropos-web
 sudo systemctl restart bistropos-api bistropos-web
 
+# Allow web UI Live Developer Sync to restart services without TTY password
+cat <<EOF | sudo tee /etc/sudoers.d/bistropos >/dev/null
+$APP_USER ALL=(ALL) NOPASSWD: /bin/systemctl restart bistropos-api bistropos-web, /usr/bin/systemctl restart bistropos-api bistropos-web, /usr/bin/bash $APP_DIR/scripts/update-ubuntu.sh, /bin/bash $APP_DIR/scripts/update-ubuntu.sh
+EOF
+sudo chmod 0440 /etc/sudoers.d/bistropos || true
+
 if command -v ufw >/dev/null 2>&1; then
   sudo ufw allow "$API_PORT"/tcp || true
   sudo ufw allow "$WEB_PORT"/tcp || true

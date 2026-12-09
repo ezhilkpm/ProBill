@@ -823,15 +823,50 @@ export default function AdminPage() {
                       setGitSyncLogs(res.logs);
                       const statusRes = await api.getGitSyncStatus(false).catch(() => null);
                       if (statusRes) setGitStatus(statusRes.status);
-                      notify('✅ Pulled developer update & triggered live server sync!');
+                      notify('🔄 Pull complete — streaming live rebuild & restart log...');
+
+                      let attempts = 0;
+                      const pollTimer = setInterval(async () => {
+                        attempts++;
+                        try {
+                          const logRes = await api.getGitSyncLog();
+                          if (logRes.log) {
+                            setGitSyncLogs([...res.logs, `--- Live Server Rebuild & Restart Log ---\n${logRes.log}`]);
+                          }
+                          if (logRes.completed || attempts >= 48) {
+                            clearInterval(pollTimer);
+                            setGitSyncBusy(false);
+                            if (logRes.completed) {
+                              notify('✅ Server rebuilt, restarted & ready for new updates!');
+                              const freshStatus = await api.getGitSyncStatus(false).catch(() => null);
+                              if (freshStatus) setGitStatus(freshStatus.status);
+                            }
+                          }
+                        } catch {
+                          // Brief reconnect expected while systemd restarts API/Web
+                          if (attempts >= 48) {
+                            clearInterval(pollTimer);
+                            setGitSyncBusy(false);
+                          }
+                        }
+                      }, 2500);
                     } catch (err) {
                       notify(err instanceof Error ? err.message : 'Git sync failed');
-                    } finally {
                       setGitSyncBusy(false);
                     }
                   }}
                 >
-                  {gitSyncBusy ? 'Syncing...' : '🚀 Pull Update & Restart Live Server'}
+                  {gitSyncBusy ? '⏳ Syncing & Rebuilding...' : '🚀 Pull Update & Restart Live Server'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={async () => {
+                    const logRes = await api.getGitSyncLog();
+                    setGitSyncLogs([logRes.log || 'No sync log recorded yet.']);
+                  }}
+                >
+                  📜 View Last Sync Log
                 </button>
               </div>
             </div>
