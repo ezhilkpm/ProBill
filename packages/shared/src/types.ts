@@ -311,6 +311,7 @@ export interface RestaurantOrder {
   couponCode: string | null;
   totalCents: number;
   customerName: string | null;
+  guestCount?: number;
   customerPhone: string | null;
   customerGstin: string | null;
   cancelReason: string | null;

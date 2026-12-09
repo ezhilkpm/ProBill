@@ -587,7 +587,13 @@ export class RestaurantApiClient {
     return this.request<{ order: RestaurantOrder }>(`/orders/${encodeURIComponent(id)}`);
   }
 
-  createOrder(input: { tableId?: string | null; orderType: OrderType }): Promise<{ order: RestaurantOrder }> {
+  createOrder(input: {
+    tableId?: string | null;
+    orderType: OrderType;
+    guestCount?: number;
+    customerName?: string;
+    newSeatGroup?: boolean;
+  }): Promise<{ order: RestaurantOrder }> {
     return this.request<{ order: RestaurantOrder }>('/orders', {
       method: 'POST',
       body: JSON.stringify(input),

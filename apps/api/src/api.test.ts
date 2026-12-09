@@ -337,5 +337,47 @@ describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
     assert.equal(editedVnd.paymentTerms, 'Weekly 7d');
     const delVnd = await client.deleteVendor(vnd.id);
     assert.equal(delVnd.deleted, true);
+
+    // Shared table: 2 separate customer seat groups -> 2 independent bills on 1 table
+    const { tables: tablesBefore } = await client.getTables();
+    const sharedTable = tablesBefore.find((t) => t.status === 'AVAILABLE');
+    assert.ok(sharedTable);
+
+    const { order: c1Order } = await client.createOrder({
+      tableId: sharedTable.id,
+      orderType: 'DINE_IN',
+      guestCount: 2,
+      newSeatGroup: true,
+    });
+    assert.equal(c1Order.guestCount, 2);
+    assert.ok((c1Order.customerName || '').includes('Customer 1'));
+    const { order: c1WithItem } = await client.addOrderItem(c1Order.id, { menuItemId: 'mi_1', quantity: 1 });
+
+    const { order: c2Order } = await client.createOrder({
+      tableId: sharedTable.id,
+      orderType: 'DINE_IN',
+      guestCount: 2,
+      newSeatGroup: true,
+    });
+    assert.notEqual(c2Order.id, c1Order.id);
+    assert.equal(c2Order.guestCount, 2);
+    assert.ok((c2Order.customerName || '').includes('Customer 2'));
+    const { order: c2WithItem } = await client.addOrderItem(c2Order.id, { menuItemId: 'mi_1', quantity: 1 });
+
+    await client.sendToBiller(c1Order.id);
+    await client.settleOrder(c1Order.id, {
+      idempotencyKey: `settle_${c1Order.id}`,
+      payments: [{ method: 'CASH', amountCents: c1WithItem.totalCents }],
+    });
+    const { tables: tablesMid } = await client.getTables();
+    assert.equal(tablesMid.find((t) => t.id === sharedTable.id)?.status, 'OCCUPIED');
+
+    await client.sendToBiller(c2Order.id);
+    await client.settleOrder(c2Order.id, {
+      idempotencyKey: `settle_${c2Order.id}`,
+      payments: [{ method: 'UPI', amountCents: c2WithItem.totalCents }],
+    });
+    const { tables: tablesAfter } = await client.getTables();
+    assert.equal(tablesAfter.find((t) => t.id === sharedTable.id)?.status, 'AVAILABLE');
   });
 });

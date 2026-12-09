@@ -486,6 +486,7 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
     'ALTER TABLE orders ADD COLUMN delivered_at TEXT;',
     "ALTER TABLE ingredients ADD COLUMN preferred_vendor_id TEXT NOT NULL DEFAULT '';",
     'ALTER TABLE ingredients ADD COLUMN daily_usage_override REAL NOT NULL DEFAULT 0;',
+    'ALTER TABLE orders ADD COLUMN guest_count INTEGER NOT NULL DEFAULT 0;',
   ];
   for (const sql of migrations) {
     try {

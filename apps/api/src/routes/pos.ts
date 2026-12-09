@@ -55,6 +55,7 @@ interface OrderRow {
   paid_at: string | null;
   delivered_at: string | null;
   upi_alert_at?: string | null;
+  guest_count?: number;
 }
 
 function hydrateOrder(db: DatabaseSync, orderId: string): RestaurantOrder | null {
@@ -145,6 +146,7 @@ function hydrateOrder(db: DatabaseSync, orderId: string): RestaurantOrder | null
     couponCode: row.coupon_code,
     totalCents: row.total_cents,
     customerName: row.customer_name || null,
+    guestCount: Number(row.guest_count || 0),
     customerPhone: row.customer_phone || null,
     customerGstin: row.customer_gstin || null,
     cancelReason: row.cancel_reason || null,
@@ -456,7 +458,13 @@ export function createPosRouter(db: DatabaseSync): Router {
   });
 
   router.post('/orders', (req: AuthenticatedRequest, res) => {
-    const { tableId, orderType } = req.body as { tableId?: string | null; orderType?: OrderType };
+    const { tableId, orderType, guestCount, customerName, newSeatGroup } = req.body as {
+      tableId?: string | null;
+      orderType?: OrderType;
+      guestCount?: number;
+      customerName?: string;
+      newSeatGroup?: boolean;
+    };
     const type: OrderType = orderType || (tableId ? 'DINE_IN' : 'TAKEAWAY');
 
     if (type === 'DINE_IN' && !tableId) {
@@ -464,13 +472,21 @@ export function createPosRouter(db: DatabaseSync): Router {
       return;
     }
 
+    let resolvedCustomerName = (customerName || '').trim();
+    const resolvedGuestCount = Math.max(0, Math.round(Number(guestCount || 0)));
+
     if (tableId) {
-      const existingActive = db
-        .prepare("SELECT id FROM orders WHERE table_id = ? AND status NOT IN ('PAID', 'CANCELLED')")
-        .get(tableId) as { id: string } | undefined;
-      if (existingActive) {
-        res.status(200).json({ order: hydrateOrder(db, existingActive.id) });
+      const existingActiveRows = db
+        .prepare("SELECT id FROM orders WHERE table_id = ? AND status NOT IN ('PAID', 'CANCELLED') ORDER BY created_at ASC")
+        .all(tableId) as Array<{ id: string }>;
+      if (existingActiveRows.length > 0 && !newSeatGroup && resolvedGuestCount <= 0) {
+        res.status(200).json({ order: hydrateOrder(db, existingActiveRows[0].id) });
         return;
+      }
+      if (!resolvedCustomerName) {
+        const custNum = existingActiveRows.length + 1;
+        resolvedCustomerName =
+          resolvedGuestCount > 0 ? `Customer ${custNum} (${resolvedGuestCount} Seats)` : `Customer ${custNum}`;
       }
       db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run('OCCUPIED' satisfies TableStatus, tableId);
     }
@@ -492,9 +508,9 @@ export function createPosRouter(db: DatabaseSync): Router {
     const now = new Date().toISOString();
 
     db.prepare(
-      `INSERT INTO orders (id, bill_number, token_number, table_id, order_type, status, staff_id, created_at)
-       VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?)`
-    ).run(id, billNumber, tokenNumber, tableId || null, type, req.user?.sub || null, now);
+      `INSERT INTO orders (id, bill_number, token_number, table_id, order_type, status, customer_name, guest_count, staff_id, created_at)
+       VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?)`
+    ).run(id, billNumber, tokenNumber, tableId || null, type, resolvedCustomerName, resolvedGuestCount, req.user?.sub || null, now);
 
     res.status(201).json({ order: hydrateOrder(db, id) });
   });
@@ -892,12 +908,18 @@ export function createPosRouter(db: DatabaseSync): Router {
       return;
     }
 
+    db.prepare('UPDATE orders SET table_id = ?, order_type = ? WHERE id = ?').run(targetTableId, 'DINE_IN', orderId);
     if (order.table_id) {
-      db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run('AVAILABLE' satisfies TableStatus, order.table_id);
+      const rem = db
+        .prepare("SELECT COUNT(*) as cnt FROM orders WHERE table_id = ? AND status NOT IN ('PAID', 'CANCELLED')")
+        .get(order.table_id) as { cnt: number };
+      db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run(
+        (rem.cnt === 0 ? 'AVAILABLE' : 'OCCUPIED') satisfies TableStatus,
+        order.table_id
+      );
     }
     const nextTableStatus: TableStatus = order.status === 'BILLED' ? 'BILLED' : 'OCCUPIED';
     db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run(nextTableStatus, targetTableId);
-    db.prepare('UPDATE orders SET table_id = ?, order_type = ? WHERE id = ?').run(targetTableId, 'DINE_IN', orderId);
 
     res.json({ order: hydrateOrder(db, orderId) });
   });
@@ -919,7 +941,13 @@ export function createPosRouter(db: DatabaseSync): Router {
       orderId
     );
     if (order.table_id) {
-      db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run('AVAILABLE' satisfies TableStatus, order.table_id);
+      const rem = db
+        .prepare("SELECT COUNT(*) as cnt FROM orders WHERE table_id = ? AND status NOT IN ('PAID', 'CANCELLED')")
+        .get(order.table_id) as { cnt: number };
+      db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run(
+        (rem.cnt === 0 ? 'AVAILABLE' : 'OCCUPIED') satisfies TableStatus,
+        order.table_id
+      );
     }
     res.json({ order: hydrateOrder(db, orderId) });
   });
@@ -1039,8 +1067,11 @@ export function createPosRouter(db: DatabaseSync): Router {
       }
 
       if (existing.table_id) {
+        const rem = db
+          .prepare("SELECT COUNT(*) as cnt FROM orders WHERE table_id = ? AND status NOT IN ('PAID', 'CANCELLED')")
+          .get(existing.table_id) as { cnt: number };
         db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run(
-          'AVAILABLE' satisfies TableStatus,
+          (rem.cnt === 0 ? 'AVAILABLE' : 'OCCUPIED') satisfies TableStatus,
           existing.table_id
         );
       }

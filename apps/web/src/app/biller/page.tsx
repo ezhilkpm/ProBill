@@ -393,6 +393,7 @@ export default function BillerPage() {
                   <div>
                     <div style={{ fontWeight: 800 }}>
                       {o.billNumber} · {o.tableNumber || `${o.tokenNumber || o.orderType}`}
+                      {o.customerName ? ` · ${o.customerName}` : ''}
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>{o.items.length} item(s)</div>
                   </div>
@@ -421,7 +422,8 @@ export default function BillerPage() {
                   }}
                 >
                   <span>
-                    <strong>{o.billNumber}</strong> · {o.tableNumber || o.tokenNumber || o.orderType} ({o.status})
+                    <strong>{o.billNumber}</strong> · {o.tableNumber || o.tokenNumber || o.orderType}
+                    {o.customerName ? ` · ${o.customerName}` : ''} ({o.status})
                   </span>
                   <strong>{formatCurrency(o.totalCents)}</strong>
                 </button>
@@ -452,6 +454,7 @@ export default function BillerPage() {
                 >
                   <div>
                     <strong>{o.billNumber}</strong> · {o.tableNumber || o.orderType}
+                    {o.customerName ? ` · ${o.customerName}` : ''}
                     <div style={{ fontSize: 11, color: 'var(--amz-muted)' }}>
                       {o.payments.map((p) => p.method).join(' + ')}
                     </div>
@@ -471,7 +474,8 @@ export default function BillerPage() {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--amz-border)', paddingBottom: 10 }}>
                 <div>
                   <h2 style={{ margin: 0, fontSize: 20 }}>
-                    {selectedOrder.billNumber} ({selectedOrder.tableNumber || selectedOrder.orderType})
+                    {selectedOrder.billNumber} ({selectedOrder.tableNumber || selectedOrder.orderType}
+                    {selectedOrder.customerName ? ` · ${selectedOrder.customerName}` : ''})
                   </h2>
                   <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>Status: {selectedOrder.status}</div>
                 </div>

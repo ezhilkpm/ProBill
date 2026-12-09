@@ -17,6 +17,10 @@ export default function PosTerminalPage() {
   const { api, apiBase } = usePosStore();
   const [tables, setTables] = useState<DiningTable[]>([]);
   const [tableOrders, setTableOrders] = useState<Record<string, RestaurantOrder>>({});
+  const [tableOrdersList, setTableOrdersList] = useState<Record<string, RestaurantOrder[]>>({});
+  const [seatModalTable, setSeatModalTable] = useState<DiningTable | null>(null);
+  const [seatGuestCount, setSeatGuestCount] = useState<number>(2);
+  const [seatCustomerName, setSeatCustomerName] = useState<string>('');
   const [takeawayOrders, setTakeawayOrders] = useState<RestaurantOrder[]>([]);
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
@@ -39,12 +43,16 @@ export default function PosTerminalPage() {
       const [tRes, oRes] = await Promise.all([api.getTables(), api.getOrders()]);
       setTables(tRes.tables);
       const map: Record<string, RestaurantOrder> = {};
+      const listMap: Record<string, RestaurantOrder[]> = {};
       for (const o of oRes.orders) {
-        if (o.tableId && o.status !== 'PAID' && o.status !== 'CANCELLED' && !map[o.tableId]) {
-          map[o.tableId] = o;
+        if (o.tableId && o.status !== 'PAID' && o.status !== 'CANCELLED') {
+          if (!listMap[o.tableId]) listMap[o.tableId] = [];
+          listMap[o.tableId].push(o);
+          if (!map[o.tableId]) map[o.tableId] = o;
         }
       }
       setTableOrders(map);
+      setTableOrdersList(listMap);
       const changedIds: string[] = [];
       for (const t of tRes.tables) {
         const ord = map[t.id] || null;
@@ -125,7 +133,25 @@ export default function PosTerminalPage() {
   const openTable = async (table: DiningTable) => {
     setStatusMsg(null);
     setErrorMsg(null);
-    const { order } = await api.createOrder({ tableId: table.id, orderType: 'DINE_IN' });
+    const existing = tableOrdersList[table.id] || [];
+    const usedSeats = existing.reduce((sum, o) => sum + (o.guestCount || 0), 0);
+    const freeSeats = Math.max(1, table.capacity - usedSeats);
+    setSeatGuestCount(Math.min(2, freeSeats));
+    setSeatCustomerName(`Customer ${existing.length + 1}`);
+    setSeatModalTable(table);
+  };
+
+  const seatAndOpenOrder = async (table: DiningTable, guestCount: number, customerName: string) => {
+    setStatusMsg(null);
+    setErrorMsg(null);
+    const { order } = await api.createOrder({
+      tableId: table.id,
+      orderType: 'DINE_IN',
+      guestCount,
+      customerName: customerName.trim() || undefined,
+      newSeatGroup: true,
+    });
+    setSeatModalTable(null);
     setActiveOrder(order);
     await loadTables();
   };
@@ -272,6 +298,10 @@ export default function PosTerminalPage() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(185px, 1fr))', gap: 14 }}>
           {tables.map((t) => {
             const ord = tableOrders[t.id] || null;
+            const ordersOnTable = tableOrdersList[t.id] || [];
+            const usedSeats = ordersOnTable.reduce((sum, o) => sum + (o.guestCount || 0), 0);
+            const freeSeats = Math.max(0, t.capacity - usedSeats);
+            const totalTableCents = ordersOnTable.reduce((sum, o) => sum + o.totalCents, 0);
             const stage = getTableQueueDisplay(t.status, ord);
 
             return (
@@ -299,13 +329,20 @@ export default function PosTerminalPage() {
                   gap: 6,
                 }}
               >
-                <div style={{ fontWeight: 800, fontSize: 24 }}>{t.tableNumber}</div>
-                <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
-                  {t.zone} · {t.capacity} Seats
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ fontWeight: 800, fontSize: 24 }}>{t.tableNumber}</div>
+                  {ordersOnTable.length > 1 && (
+                    <span style={{ fontSize: 11, fontWeight: 800, background: '#1e293b', color: '#fff', padding: '2px 7px', borderRadius: 999 }}>
+                      {ordersOnTable.length} Bills
+                    </span>
+                  )}
                 </div>
-                {ord && (
+                <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>
+                  {t.zone} · {t.capacity} Seats {usedSeats > 0 ? `(${freeSeats} Free)` : ''}
+                </div>
+                {ordersOnTable.length > 0 && (
                   <div style={{ fontSize: 12, fontWeight: 700, color: '#0f1111' }}>
-                    {ord.items.length} item(s) · {formatCurrency(ord.totalCents)}
+                    {ordersOnTable.length} Customer(s) · {formatCurrency(totalTableCents)}
                   </div>
                 )}
                 {stage.breakdown && (
@@ -392,6 +429,117 @@ export default function PosTerminalPage() {
             </div>
           )}
         </div>
+
+        {seatModalTable && (() => {
+          const existing = tableOrdersList[seatModalTable.id] || [];
+          const usedSeats = existing.reduce((sum, o) => sum + (o.guestCount || 0), 0);
+          const freeSeats = Math.max(0, seatModalTable.capacity - usedSeats);
+          const seatOptions = Array.from({ length: Math.max(1, seatModalTable.capacity) }, (_, i) => i + 1);
+
+          return (
+            <div
+              style={{
+                position: 'fixed',
+                inset: 0,
+                background: 'rgba(0,0,0,0.55)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 16,
+                zIndex: 80,
+              }}
+            >
+              <div className="card" style={{ maxWidth: 480, width: '100%', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <h2 style={{ margin: 0, fontSize: 19 }}>
+                    🪑 {seatModalTable.tableNumber} ({seatModalTable.capacity} Seats · {freeSeats} Free)
+                  </h2>
+                  <button type="button" className="btn btn-secondary" onClick={() => setSeatModalTable(null)}>
+                    ✕
+                  </button>
+                </div>
+
+                {existing.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <strong style={{ fontSize: 13 }}>Seated Customers / Active Bills ({existing.length})</strong>
+                    {existing.map((o, idx) => (
+                      <div
+                        key={o.id}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          padding: '8px 10px',
+                          borderRadius: 8,
+                          border: '1px solid var(--amz-border)',
+                          background: '#f7fafa',
+                          gap: 8,
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 800, fontSize: 13 }}>
+                            {o.customerName || `Customer ${idx + 1}`} {o.guestCount ? `· ${o.guestCount} Seat(s)` : ''}
+                          </div>
+                          <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                            {o.billNumber} · {o.items.length} item(s) · <strong>{formatCurrency(o.totalCents)}</strong> ({o.status})
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          style={{ fontSize: 12, padding: '6px 12px' }}
+                          onClick={() => {
+                            setSeatModalTable(null);
+                            setActiveOrder(o);
+                          }}
+                        >
+                          Open Order →
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div style={{ borderTop: existing.length > 0 ? '1px solid #eee' : 'none', paddingTop: existing.length > 0 ? 10 : 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <strong style={{ fontSize: 13 }}>
+                    {existing.length === 0
+                      ? 'Confirm Customer Seat Count to Start Order'
+                      : `➕ Seat Customer ${existing.length + 1} (Separate Bill on Same Table)`}
+                  </strong>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {seatOptions.map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setSeatGuestCount(n)}
+                        className={`btn ${seatGuestCount === n ? 'btn-primary' : 'btn-secondary'}`}
+                        style={{ minWidth: 44, padding: '6px 12px' }}
+                      >
+                        {n} {n === 1 ? 'Seat' : 'Seats'}
+                      </button>
+                    ))}
+                  </div>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                    Customer Label (for Biller)
+                    <input
+                      className="input"
+                      value={seatCustomerName}
+                      onChange={(e) => setSeatCustomerName(e.target.value)}
+                      placeholder={`Customer ${existing.length + 1}`}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => void seatAndOpenOrder(seatModalTable, seatGuestCount, seatCustomerName)}
+                  >
+                    ✅ Seat {seatGuestCount} Guest(s) &amp; Open Menu
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </section>
     );
   }
