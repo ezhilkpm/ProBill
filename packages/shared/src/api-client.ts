@@ -342,6 +342,8 @@ export class RestaurantApiClient {
     joiningDate: string;
     baseSalaryCents: number;
     bankAccount?: string;
+    pinCode?: string;
+    patternCode?: string;
   }): Promise<{ staff: StaffUser }> {
     return this.request<{ staff: StaffUser }>('/admin/staff', {
       method: 'POST',

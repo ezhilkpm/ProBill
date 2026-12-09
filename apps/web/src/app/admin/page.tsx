@@ -35,7 +35,22 @@ import {
 import { PrintableReceipt } from '@/components/PrintableReceipt';
 import { usePosStore } from '@/lib/store';
 
-type AdminTab = 'setup' | 'menu' | 'tables' | 'kitchens' | 'payments' | 'coupons' | 'bill' | 'staff' | 'vendors' | 'activity' | 'mobile' | 'tv' | 'simulation' | 'backup';
+type AdminTab =
+  | 'overview'
+  | 'setup'
+  | 'menu'
+  | 'tables'
+  | 'kitchens'
+  | 'payments'
+  | 'coupons'
+  | 'bill'
+  | 'staff'
+  | 'vendors'
+  | 'activity'
+  | 'mobile'
+  | 'tv'
+  | 'simulation'
+  | 'backup';
 
 function readImageAsDataUrl(file: File, maxDim = 512): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -68,7 +83,8 @@ function readImageAsDataUrl(file: File, maxDim = 512): Promise<string> {
 
 export default function AdminPage() {
   const { api, apiBase, user } = usePosStore();
-  const [tab, setTab] = useState<AdminTab>('setup');
+  const [tab, setTab] = useState<AdminTab>('overview');
+  const [quickRefillQty, setQuickRefillQty] = useState<Record<string, string>>({});
   const [wizardStep, setWizardStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
@@ -350,14 +366,52 @@ export default function AdminPage() {
     notify('Bill print words & settings saved!');
   };
 
-  const tabBtn = (id: AdminTab, label: string) => (
-    <button
-      onClick={() => setTab(id)}
-      className={`btn ${tab === id ? 'btn-primary' : 'btn-secondary'}`}
-    >
-      {label}
-    </button>
-  );
+  const sideNavBtn = (id: AdminTab, label: string, badge?: string, badgeTone?: 'danger' | 'success' | 'neutral') => {
+    const active = tab === id;
+    const badgeBg =
+      badgeTone === 'danger'
+        ? '#fde8e8'
+        : badgeTone === 'success'
+          ? '#e6f4ea'
+          : '#eef2f6';
+    const badgeColor =
+      badgeTone === 'danger'
+        ? '#b12704'
+        : badgeTone === 'success'
+          ? '#007600'
+          : '#334155';
+    return (
+      <button
+        type="button"
+        onClick={() => setTab(id)}
+        className={`admin-nav-item ${active ? 'active' : ''}`}
+      >
+        <span>{label}</span>
+        {badge !== undefined && (
+          <span
+            style={{
+              fontSize: 11,
+              fontWeight: 700,
+              padding: '2px 7px',
+              borderRadius: 999,
+              background: badgeBg,
+              color: badgeColor,
+              flexShrink: 0,
+            }}
+          >
+            {badge}
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  const paidOrders = orders.filter((o) => o.status === 'PAID');
+  const openOrders = orders.filter((o) => o.status !== 'PAID' && o.status !== 'CANCELLED');
+  const paidRevenueCents = paidOrders.reduce((sum, o) => sum + (o.totalCents || 0), 0);
+  const openTotalCents = openOrders.reduce((sum, o) => sum + (o.totalCents || 0), 0);
+  const lowStockItems = stockIngredients.filter((i) => i.isLowStock);
+  const activeStaffCount = staffList.filter((s) => s.isActive !== false).length;
 
   if (user && user.role !== 'MANAGER') {
     return (
@@ -459,22 +513,209 @@ export default function AdminPage() {
         </div>
       )}
 
-      <div className="no-print" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {tabBtn('setup', billForm?.setupCompleted ? '🪄 Setup Wizard ✅' : '🪄 Setup Wizard')}
-        {tabBtn('menu', '🍽️ Menu Items')}
-        {tabBtn('tables', '🪑 Dining Tables')}
-        {tabBtn('kitchens', '🍳 Kitchens & Settings')}
-        {tabBtn('payments', '💳 Payment Modes')}
-        {tabBtn('coupons', '🏷️ Coupons & Discounts')}
-        {tabBtn('bill', '🖨️ Bill Print Words & Details')}
-        {tabBtn('staff', '👥 User Database & Payroll')}
-        {tabBtn('vendors', '🚚 Vendors & Ledger')}
-        {tabBtn('tv', '📺 TV Ads & Displays')}
-        {tabBtn('simulation', '🧪 Live Simulation')}
-        {tabBtn('activity', '📊 Staff Activity & Efficiency')}
-        {tabBtn('mobile', '📱 Mobile App & Export')}
-        {tabBtn('backup', '🛡️ Backup & Self-Diagnosis')}
-      </div>
+      <div className="admin-shell">
+        <aside className="admin-sidebar no-print">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.06em', color: '#64748b', padding: '0 8px' }}>
+              COMMAND CENTER
+            </div>
+            {sideNavBtn(
+              'overview',
+              '📊 Sales, Stock & Refill',
+              lowStockItems.length > 0 ? `${lowStockItems.length} Low` : 'OK',
+              lowStockItems.length > 0 ? 'danger' : 'success'
+            )}
+            {sideNavBtn(
+              'setup',
+              '🪄 Setup Wizard',
+              billForm?.setupCompleted ? 'Done' : 'Pending',
+              billForm?.setupCompleted ? 'success' : 'neutral'
+            )}
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.06em', color: '#64748b', padding: '0 8px' }}>
+              MENU &amp; FLOOR
+            </div>
+            {sideNavBtn('menu', '🍽️ Menu Items', String(menuItems.length))}
+            {sideNavBtn('tables', '🪑 Dining Tables', String(tables.length))}
+            {sideNavBtn('kitchens', '🍳 Kitchens & Settings')}
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.06em', color: '#64748b', padding: '0 8px' }}>
+              BILLING &amp; SALES
+            </div>
+            {sideNavBtn('payments', '💳 Payment Modes')}
+            {sideNavBtn('coupons', '🏷️ Coupons & Discounts')}
+            {sideNavBtn('bill', '🖨️ Bill Print & GST')}
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.06em', color: '#64748b', padding: '0 8px' }}>
+              STOCK, REFILL &amp; VENDORS
+            </div>
+            {sideNavBtn('vendors', '🚚 Vendors & Ledger')}
+            <a href="/stock" className="admin-nav-item" style={{ textDecoration: 'none' }}>
+              <span>📦 Stock &amp; Daily Plan</span>
+              <span style={{ fontSize: 11, color: '#64748b' }}>↗</span>
+            </a>
+            <a href="/reports" className="admin-nav-item" style={{ textDecoration: 'none' }}>
+              <span>📈 Sales &amp; GST Reports</span>
+              <span style={{ fontSize: 11, color: '#64748b' }}>↗</span>
+            </a>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.06em', color: '#64748b', padding: '0 8px' }}>
+              USERS &amp; STAFF
+            </div>
+            {sideNavBtn('staff', '👥 User Database & Payroll', String(staffList.length))}
+            {sideNavBtn('activity', '⏱️ Staff Activity & Efficiency')}
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.06em', color: '#64748b', padding: '0 8px' }}>
+              DISPLAYS &amp; SYSTEM
+            </div>
+            {sideNavBtn('tv', '📺 TV Ads & Displays')}
+            {sideNavBtn('mobile', '📱 Mobile App & Export')}
+            {sideNavBtn('simulation', '🧪 Live Simulation')}
+            {sideNavBtn('backup', '🛡️ Backup & Diagnosis')}
+          </div>
+        </aside>
+
+        <main style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+          {tab === 'overview' && (
+            <div className="no-print" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
+                <div className="card" style={{ borderLeft: '4px solid #007600' }}>
+                  <div style={{ fontSize: 12, color: 'var(--amz-muted)', fontWeight: 700 }}>PAID SALES</div>
+                  <div style={{ fontSize: 24, fontWeight: 800, color: '#007600' }}>{formatCurrency(paidRevenueCents)}</div>
+                  <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>{paidOrders.length} settled bill(s)</div>
+                </div>
+                <div className="card" style={{ borderLeft: '4px solid #f08804' }}>
+                  <div style={{ fontSize: 12, color: 'var(--amz-muted)', fontWeight: 700 }}>OPEN / ACTIVE BILLS</div>
+                  <div style={{ fontSize: 24, fontWeight: 800, color: '#9a3412' }}>{formatCurrency(openTotalCents)}</div>
+                  <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>{openOrders.length} active order(s)</div>
+                </div>
+                <div className="card" style={{ borderLeft: `4px solid ${lowStockItems.length > 0 ? '#b12704' : '#007600'}` }}>
+                  <div style={{ fontSize: 12, color: 'var(--amz-muted)', fontWeight: 700 }}>STOCK &amp; REFILL ALERTS</div>
+                  <div style={{ fontSize: 24, fontWeight: 800, color: lowStockItems.length > 0 ? '#b12704' : '#007600' }}>
+                    {lowStockItems.length} Low
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>{stockIngredients.length} total ingredients</div>
+                </div>
+                <div className="card" style={{ borderLeft: '4px solid #007185' }}>
+                  <div style={{ fontSize: 12, color: 'var(--amz-muted)', fontWeight: 700 }}>USERS &amp; STAFF</div>
+                  <div style={{ fontSize: 24, fontWeight: 800, color: '#007185' }}>
+                    {activeStaffCount} / {staffList.length}
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>Active staff accounts</div>
+                </div>
+              </div>
+
+              <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                <div>
+                  <strong style={{ fontSize: 15 }}>⚡ Quick Restaurant Operations</strong>
+                  <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                    Jump directly to Sales, Billing, Kitchen, Stock Refill, or User Management.
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <a href="/" className="btn btn-secondary" style={{ textDecoration: 'none' }}>🍽️ Tables POS</a>
+                  <a href="/biller" className="btn btn-secondary" style={{ textDecoration: 'none' }}>🧾 Biller</a>
+                  <a href="/kds" className="btn btn-secondary" style={{ textDecoration: 'none' }}>🍳 Kitchen KDS</a>
+                  <a href="/stock" className="btn btn-primary" style={{ textDecoration: 'none' }}>📦 Stock &amp; Daily Make Plan</a>
+                  <a href="/reports" className="btn btn-secondary" style={{ textDecoration: 'none' }}>📈 Reports</a>
+                  <button type="button" className="btn btn-secondary" onClick={() => setTab('vendors')}>🚚 Vendors</button>
+                  <button type="button" className="btn btn-secondary" onClick={() => setTab('staff')}>👥 Users</button>
+                </div>
+              </div>
+
+              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <div>
+                    <h2 style={{ margin: 0, fontSize: 18 }}>
+                      🚨 Stock Refill Queue ({lowStockItems.length} Low / Out of Stock)
+                    </h2>
+                    <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                      Quickly refill ingredients below minimum stock level, or open Stock &amp; Daily Make Plan for full restock sheets.
+                    </div>
+                  </div>
+                  <a href="/stock" className="btn btn-secondary" style={{ textDecoration: 'none', fontSize: 12 }}>
+                    📋 Open Full Stock &amp; Restock List ↗
+                  </a>
+                </div>
+
+                {lowStockItems.length === 0 ? (
+                  <div style={{ padding: 12, borderRadius: 8, background: '#e6f4ea', color: '#007600', fontWeight: 700, fontSize: 13 }}>
+                    ✅ All {stockIngredients.length} ingredients are sufficiently stocked above their minimum alert levels.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {lowStockItems.map((ing) => {
+                      const suggested = Math.max(1, Math.ceil((ing.recommendedRestockQty || ing.minStockQty * 2 || 10) - ing.currentQty));
+                      const val = quickRefillQty[ing.id] ?? String(suggested);
+                      return (
+                        <div
+                          key={ing.id}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            flexWrap: 'wrap',
+                            gap: 10,
+                            padding: '8px 10px',
+                            borderRadius: 8,
+                            border: '1px solid #f5c2c7',
+                            background: '#fff5f5',
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontWeight: 800, color: '#b12704' }}>
+                              {ing.name} ({ing.unit})
+                            </div>
+                            <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                              Current: <strong>{ing.currentQty} {ing.unit}</strong> · Min Alert: <strong>{ing.minStockQty} {ing.unit}</strong>
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <input
+                              type="number"
+                              min="0.1"
+                              step="0.1"
+                              className="input"
+                              style={{ width: 90, padding: '4px 8px' }}
+                              value={val}
+                              onChange={(e) => setQuickRefillQty({ ...quickRefillQty, [ing.id]: e.target.value })}
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              style={{ fontSize: 12 }}
+                              onClick={async () => {
+                                const qty = Number(val || 0);
+                                if (qty <= 0) return;
+                                await api.restockIngredient(ing.id, {
+                                  qty,
+                                  notes: 'Quick refill from Admin Panel',
+                                });
+                                await loadAll();
+                                notify(`✅ Refilled ${ing.name} (+${qty} ${ing.unit})`);
+                              }}
+                            >
+                              ➕ Refill Stock
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
       {tab === 'setup' && billForm && (
         <div className="card no-print" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -2283,6 +2524,8 @@ export default function AdminPage() {
                   joiningDate: stfJoiningDate,
                   baseSalaryCents: Math.round(Number(stfSalary || 0) * 100),
                   bankAccount: stfBank,
+                  pinCode: stfPin,
+                  patternCode: stfPattern,
                 });
                 setStfName('');
                 setStfEmail('');
@@ -3193,6 +3436,8 @@ export default function AdminPage() {
           </form>
         </div>
       )}
+        </main>
+      </div>
     </div>
   );
 }
