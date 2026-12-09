@@ -787,6 +787,78 @@ export function createStockRouter(db: DatabaseSync): Router {
     });
   });
 
+  router.patch('/ingredients/:id', (req, res) => {
+    const id = String(req.params.id);
+    const cur = db.prepare('SELECT * FROM ingredients WHERE id = ?').get(id) as
+      | {
+          id: string;
+          name: string;
+          unit: string;
+          current_qty: number;
+          min_stock_qty: number;
+          cost_per_unit_cents: number;
+          preferred_vendor_id?: string;
+        }
+      | undefined;
+    if (!cur) {
+      res.status(404).json({ error: 'Ingredient not found' });
+      return;
+    }
+
+    const body = req.body as {
+      name?: string;
+      unit?: string;
+      currentQty?: number;
+      minStockQty?: number;
+      costPerUnitCents?: number;
+      preferredVendorId?: string;
+    };
+
+    const nextName = body.name?.trim() || cur.name;
+    const nextUnit = body.unit?.trim() || cur.unit;
+    const nextQty = body.currentQty !== undefined ? Math.max(0, Number(body.currentQty)) : cur.current_qty;
+    const nextMin = body.minStockQty !== undefined ? Math.max(0, Number(body.minStockQty)) : cur.min_stock_qty;
+    const nextCost =
+      body.costPerUnitCents !== undefined
+        ? Math.max(0, Math.round(Number(body.costPerUnitCents)))
+        : cur.cost_per_unit_cents;
+    const nextVendor =
+      body.preferredVendorId !== undefined ? body.preferredVendorId.trim() : cur.preferred_vendor_id || '';
+
+    db.prepare(
+      `UPDATE ingredients
+       SET name = ?, unit = ?, current_qty = ?, min_stock_qty = ?, cost_per_unit_cents = ?, preferred_vendor_id = ?
+       WHERE id = ?`
+    ).run(nextName, nextUnit, nextQty, nextMin, nextCost, nextVendor, id);
+
+    const delta = Number((nextQty - cur.current_qty).toFixed(3));
+    if (delta !== 0) {
+      db.prepare(
+        'INSERT INTO stock_movements (id, ingredient_id, movement_type, qty_delta, notes, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+      ).run(
+        `sm_${crypto.randomUUID().slice(0, 8)}`,
+        id,
+        'ADJUST',
+        delta,
+        `Edited stock (${cur.unit} -> ${nextUnit})`,
+        new Date().toISOString()
+      );
+    }
+
+    res.json({
+      ingredient: {
+        id: cur.id,
+        name: nextName,
+        unit: nextUnit,
+        currentQty: nextQty,
+        minStockQty: nextMin,
+        costPerUnitCents: nextCost,
+        isLowStock: nextQty <= nextMin,
+        preferredVendorId: nextVendor,
+      } satisfies StockIngredient,
+    });
+  });
+
   router.delete('/ingredients/:id', (req, res) => {
     const del = db.prepare('DELETE FROM ingredients WHERE id = ?').run(String(req.params.id));
     res.json({ deleted: del.changes > 0 });

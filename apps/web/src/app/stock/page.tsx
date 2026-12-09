@@ -54,6 +54,15 @@ export default function StockPage() {
   const [filterStatus, setFilterStatus] = useState('');
   const [filterFrom, setFilterFrom] = useState('');
   const [filterTo, setFilterTo] = useState('');
+  const [editingIng, setEditingIng] = useState<{
+    id: string;
+    name: string;
+    unit: string;
+    currentQty: string;
+    minStockQty: string;
+    costRupees: string;
+    preferredVendorId: string;
+  } | null>(null);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [recipes, setRecipes] = useState<Record<string, DishIngredient[]>>({});
   const [plan, setPlan] = useState<DailyMakePlanRow[]>([]);
@@ -497,7 +506,25 @@ export default function StockPage() {
                       Available: <strong>{ing.currentQty} {ing.unit}</strong> · Min Alert: {ing.minStockQty} {ing.unit}
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 6 }}>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingIng({
+                          id: ing.id,
+                          name: ing.name,
+                          unit: ing.unit,
+                          currentQty: String(ing.currentQty),
+                          minStockQty: String(ing.minStockQty),
+                          costRupees: String((ing.costPerUnitCents || 0) / 100),
+                          preferredVendorId: ing.preferredVendorId || '',
+                        })
+                      }
+                      className="btn btn-secondary"
+                      style={{ fontSize: 12, padding: '5px 12px' }}
+                    >
+                      ✏️ Edit
+                    </button>
                     <button
                       onClick={async () => {
                         const q = prompt(`Restock quantity (${ing.unit}) for ${ing.name}:`, '10');
@@ -1158,6 +1185,100 @@ export default function StockPage() {
           );
         })()}
       </div>
+
+      {editingIng && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.5)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+            zIndex: 60,
+          }}
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await api.updateStockIngredient(editingIng.id, {
+                name: editingIng.name.trim(),
+                unit: editingIng.unit.trim() || 'KG',
+                currentQty: Number(editingIng.currentQty || 0),
+                minStockQty: Number(editingIng.minStockQty || 0),
+                costPerUnitCents: Math.round(Number(editingIng.costRupees || 0) * 100),
+                preferredVendorId: editingIng.preferredVendorId,
+              });
+              setEditingIng(null);
+              await loadAll();
+              notify(`✅ Updated ${editingIng.name}`);
+            }}
+            className="card"
+            style={{ width: '100%', maxWidth: 480, display: 'flex', flexDirection: 'column', gap: 12 }}
+          >
+            <h2 style={{ margin: 0, fontSize: 18 }}>✏️ Edit Stock Item &amp; Unit</h2>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700, gridColumn: '1 / -1' }}>
+                Ingredient Name
+                <input className="input" value={editingIng.name} onChange={(e) => setEditingIng({ ...editingIng, name: e.target.value })} required />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Unit (Bag / Packet / KG / Grams / etc.)
+                <select
+                  className="input"
+                  value={INDIAN_MARKET_UNITS.includes(editingIng.unit) ? editingIng.unit : '__CUSTOM__'}
+                  onChange={(e) => {
+                    if (e.target.value !== '__CUSTOM__') {
+                      setEditingIng({ ...editingIng, unit: e.target.value });
+                    }
+                  }}
+                >
+                  {INDIAN_MARKET_UNITS.map((u) => (
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                  {!INDIAN_MARKET_UNITS.includes(editingIng.unit) && (
+                    <option value="__CUSTOM__">{editingIng.unit} (Current)</option>
+                  )}
+                </select>
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Custom Unit Text
+                <input className="input" value={editingIng.unit} onChange={(e) => setEditingIng({ ...editingIng, unit: e.target.value })} placeholder="e.g. KG, g, Bag, Packet" />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Available Qty ({editingIng.unit})
+                <input className="input" type="number" step="0.01" min="0" value={editingIng.currentQty} onChange={(e) => setEditingIng({ ...editingIng, currentQty: e.target.value })} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Min Alert Qty ({editingIng.unit})
+                <input className="input" type="number" step="0.01" min="0" value={editingIng.minStockQty} onChange={(e) => setEditingIng({ ...editingIng, minStockQty: e.target.value })} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Cost / Unit (₹)
+                <input className="input" type="number" step="0.01" min="0" value={editingIng.costRupees} onChange={(e) => setEditingIng({ ...editingIng, costRupees: e.target.value })} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                Preferred Vendor
+                <select className="input" value={editingIng.preferredVendorId} onChange={(e) => setEditingIng({ ...editingIng, preferredVendorId: e.target.value })}>
+                  <option value="">Auto / None</option>
+                  {vendors.map((v) => (
+                    <option key={v.id} value={v.id}>{v.name}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-secondary" onClick={() => setEditingIng(null)}>
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary">
+                Save Changes
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </>
   );
 }

@@ -468,6 +468,23 @@ export class RestaurantApiClient {
     });
   }
 
+  updateStockIngredient(
+    id: string,
+    input: Partial<{
+      name: string;
+      unit: string;
+      currentQty: number;
+      minStockQty: number;
+      costPerUnitCents: number;
+      preferredVendorId: string;
+    }>
+  ): Promise<{ ingredient: StockIngredient }> {
+    return this.request<{ ingredient: StockIngredient }>(`/stock/ingredients/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  }
+
   deleteStockIngredient(id: string): Promise<{ deleted: boolean }> {
     return this.request<{ deleted: boolean }>(`/stock/ingredients/${encodeURIComponent(id)}`, {
       method: 'DELETE',
