@@ -68,6 +68,7 @@ export default function StockPage() {
     minStockQty: string;
     costRupees: string;
     preferredVendorId: string;
+    dailyUsageOverride: string;
   } | null>(null);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [recipes, setRecipes] = useState<Record<string, DishIngredient[]>>({});
@@ -603,7 +604,8 @@ export default function StockPage() {
                       )}
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
-                      Available: <strong>{ing.currentQty} {ing.unit}</strong> · Min Alert: {ing.minStockQty} {ing.unit}
+                      Available: <strong>{ing.currentQty} {ing.unit}</strong> · Min Alert: {ing.autoMinQty ?? ing.minStockQty} {ing.unit} · Daily Need:{' '}
+                      <strong>{ing.dailyUsageQty ?? 0} {ing.unit}/day</strong> · Max ({stockMaxDays}d): {ing.autoMaxQty ?? ing.minStockQty * Number(stockMaxDays || 10)} {ing.unit}
                     </div>
                   </div>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -618,6 +620,7 @@ export default function StockPage() {
                           minStockQty: String(ing.minStockQty),
                           costRupees: String((ing.costPerUnitCents || 0) / 100),
                           preferredVendorId: ing.preferredVendorId || '',
+                          dailyUsageOverride: String(ing.dailyUsageOverride || 0),
                         })
                       }
                       className="btn btn-secondary"
@@ -1309,6 +1312,7 @@ export default function StockPage() {
                 minStockQty: Number(editingIng.minStockQty || 0),
                 costPerUnitCents: Math.round(Number(editingIng.costRupees || 0) * 100),
                 preferredVendorId: editingIng.preferredVendorId,
+                dailyUsageOverride: Math.max(0, Number(editingIng.dailyUsageOverride || 0)),
               });
               setEditingIng(null);
               await loadAll();
@@ -1366,6 +1370,17 @@ export default function StockPage() {
                     <option key={v.id} value={v.id}>{v.name}</option>
                   ))}
                 </select>
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700, gridColumn: '1 / -1' }}>
+                Daily Usage Override ({editingIng.unit}/day · 0 = Auto from Daily Make Plan)
+                <input
+                  className="input"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={editingIng.dailyUsageOverride}
+                  onChange={(e) => setEditingIng({ ...editingIng, dailyUsageOverride: e.target.value })}
+                />
               </label>
             </div>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>

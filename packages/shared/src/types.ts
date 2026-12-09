@@ -404,6 +404,7 @@ export interface StockIngredient {
   costPerUnitCents: number;
   isLowStock: boolean;
   dailyUsageQty?: number;
+  dailyUsageOverride?: number;
   autoMinQty?: number;
   autoMaxQty?: number;
   recommendedRestockQty?: number;

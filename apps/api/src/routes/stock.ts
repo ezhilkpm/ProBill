@@ -245,6 +245,7 @@ export function createStockRouter(db: DatabaseSync): Router {
       min_stock_qty: number;
       cost_per_unit_cents: number;
       preferred_vendor_id?: string;
+      daily_usage_override?: number;
     }[];
 
     const vendorRows = db
@@ -308,14 +309,18 @@ export function createStockRouter(db: DatabaseSync): Router {
       .prepare(
         `SELECT ingredient_id, COALESCE(SUM(ABS(qty_delta)) / 7.0, 0) as avg_daily
          FROM stock_movements
-         WHERE movement_type = 'CONSUME' AND created_at >= ?
+         WHERE movement_type = 'CONSUME' AND created_at >= ? AND notes NOT LIKE '%Simulation%'
          GROUP BY ingredient_id`
       )
       .all(since7d) as Array<{ ingredient_id: string; avg_daily: number }>;
     const consumeMap = new Map(avgConsumeRows.map((r) => [r.ingredient_id, Number(r.avg_daily || 0)]));
 
     const ingredients: StockIngredient[] = ings.map((i) => {
-      const dailyUsageQty = Math.round(Math.max(plannedMap.get(i.id) || 0, consumeMap.get(i.id) || 0) * 100) / 100;
+      const override = Number(i.daily_usage_override || 0);
+      const planned = plannedMap.get(i.id) || 0;
+      const consumed = consumeMap.get(i.id) || 0;
+      const rawDaily = override > 0 ? override : planned > 0 ? planned : consumed;
+      const dailyUsageQty = Math.round(rawDaily * 100) / 100;
       const autoMinQty = dailyUsageQty > 0 ? Math.round(dailyUsageQty * minDays * 100) / 100 : i.min_stock_qty;
       const autoMaxQty =
         dailyUsageQty > 0
@@ -335,6 +340,7 @@ export function createStockRouter(db: DatabaseSync): Router {
         costPerUnitCents: i.cost_per_unit_cents,
         isLowStock,
         dailyUsageQty,
+        dailyUsageOverride: override,
         autoMinQty,
         autoMaxQty,
         recommendedRestockQty,
@@ -798,6 +804,7 @@ export function createStockRouter(db: DatabaseSync): Router {
           min_stock_qty: number;
           cost_per_unit_cents: number;
           preferred_vendor_id?: string;
+          daily_usage_override?: number;
         }
       | undefined;
     if (!cur) {
@@ -812,6 +819,7 @@ export function createStockRouter(db: DatabaseSync): Router {
       minStockQty?: number;
       costPerUnitCents?: number;
       preferredVendorId?: string;
+      dailyUsageOverride?: number;
     };
 
     const nextName = body.name?.trim() || cur.name;
@@ -824,12 +832,16 @@ export function createStockRouter(db: DatabaseSync): Router {
         : cur.cost_per_unit_cents;
     const nextVendor =
       body.preferredVendorId !== undefined ? body.preferredVendorId.trim() : cur.preferred_vendor_id || '';
+    const nextDailyOverride =
+      body.dailyUsageOverride !== undefined
+        ? Math.max(0, Number(body.dailyUsageOverride))
+        : Number(cur.daily_usage_override || 0);
 
     db.prepare(
       `UPDATE ingredients
-       SET name = ?, unit = ?, current_qty = ?, min_stock_qty = ?, cost_per_unit_cents = ?, preferred_vendor_id = ?
+       SET name = ?, unit = ?, current_qty = ?, min_stock_qty = ?, cost_per_unit_cents = ?, preferred_vendor_id = ?, daily_usage_override = ?
        WHERE id = ?`
-    ).run(nextName, nextUnit, nextQty, nextMin, nextCost, nextVendor, id);
+    ).run(nextName, nextUnit, nextQty, nextMin, nextCost, nextVendor, nextDailyOverride, id);
 
     const delta = Number((nextQty - cur.current_qty).toFixed(3));
     if (delta !== 0) {

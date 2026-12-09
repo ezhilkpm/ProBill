@@ -477,6 +477,7 @@ export class RestaurantApiClient {
       minStockQty: number;
       costPerUnitCents: number;
       preferredVendorId: string;
+      dailyUsageOverride: number;
     }>
   ): Promise<{ ingredient: StockIngredient }> {
     return this.request<{ ingredient: StockIngredient }>(`/stock/ingredients/${encodeURIComponent(id)}`, {
