@@ -409,13 +409,21 @@ export class RestaurantApiClient {
   createPayroll(input: {
     staffId: string;
     payMonth: string;
-    daysWorked: number;
+    fromDate?: string;
+    toDate?: string;
+    attendanceOnly?: boolean;
+    daysWorked?: number;
     bonusCents: number;
     deductionsCents: number;
     paymentMode: 'BANK' | 'UPI' | 'CASH';
     notes?: string;
-  }): Promise<{ record: StaffPayrollRecord }> {
-    return this.request<{ record: StaffPayrollRecord }>('/admin/payroll', {
+  }): Promise<{
+    record?: StaffPayrollRecord;
+    records?: StaffPayrollRecord[];
+    generatedCount?: number;
+    skippedZeroPresent?: string[];
+  }> {
+    return this.request('/admin/payroll', {
       method: 'POST',
       body: JSON.stringify(input),
     });

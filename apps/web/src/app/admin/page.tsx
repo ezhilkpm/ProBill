@@ -209,8 +209,15 @@ export default function AdminPage() {
   const [efficiencyMetrics, setEfficiencyMetrics] = useState<StaffEfficiencyMetric[]>([]);
   const [logStaffFilter, setLogStaffFilter] = useState('');
 
-  const [payStaffId, setPayStaffId] = useState('');
+  const [payStaffId, setPayStaffId] = useState('__ALL__');
   const [payMonth, setPayMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [payFromDate, setPayFromDate] = useState(() => `${new Date().toISOString().slice(0, 7)}-01`);
+  const [payToDate, setPayToDate] = useState(() => {
+    const now = new Date();
+    const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    return `${now.toISOString().slice(0, 7)}-${String(lastDay).padStart(2, '0')}`;
+  });
+  const [payAttendanceOnly, setPayAttendanceOnly] = useState(true);
   const [payDays, setPayDays] = useState('30');
   const [payBonus, setPayBonus] = useState('0');
   const [payDeduct, setPayDeduct] = useState('0');
@@ -3187,29 +3194,41 @@ export default function AdminPage() {
             onSubmit={async (e) => {
               e.preventDefault();
               if (!payStaffId) return;
-              await api.createPayroll({
-                staffId: payStaffId,
-                payMonth,
-                daysWorked: Number(payDays || 30),
-                bonusCents: Math.round(Number(payBonus || 0) * 100),
-                deductionsCents: Math.round(Number(payDeduct || 0) * 100),
-                paymentMode: payMode,
-                notes: payNotes,
-              });
-              setPayBonus('0');
-              setPayDeduct('0');
-              setPayNotes('');
-              await loadAll();
-              notify('Payroll slip generated!');
+              try {
+                const res = await api.createPayroll({
+                  staffId: payStaffId,
+                  payMonth,
+                  fromDate: payFromDate,
+                  toDate: payToDate,
+                  attendanceOnly: payAttendanceOnly,
+                  daysWorked: payAttendanceOnly ? undefined : Number(payDays || 30),
+                  bonusCents: Math.round(Number(payBonus || 0) * 100),
+                  deductionsCents: Math.round(Number(payDeduct || 0) * 100),
+                  paymentMode: payMode,
+                  notes: payNotes,
+                });
+                setPayBonus('0');
+                setPayDeduct('0');
+                setPayNotes('');
+                await loadAll();
+                const cnt = res.generatedCount ?? (res.record ? 1 : 0);
+                const skipped = res.skippedZeroPresent?.length || 0;
+                notify(
+                  `✅ Generated ${cnt} payroll slip(s)!${skipped > 0 ? ` (Skipped ${skipped} staff with 0 present days)` : ''}`
+                );
+              } catch (err) {
+                notify(err instanceof Error ? err.message : 'Unable to generate payroll');
+              }
             }}
             className="card"
             style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
           >
-            <h2 style={{ margin: 0, fontSize: 18 }}>💸 Generate Staff Payroll</h2>
+            <h2 style={{ margin: 0, fontSize: 18 }}>💸 Generate Staff Payroll (Present Days &amp; Date Range)</h2>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: 10 }}>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
                 Staff Member
                 <select className="input" value={payStaffId} onChange={(e) => setPayStaffId(e.target.value)}>
+                  <option value="__ALL__">👥 All Active Staff (Present Only)</option>
                   {staffList.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name} ({s.salaryType === 'DAILY' ? `${formatCurrency(s.dailySalaryCents || 0)}/day` : `${formatCurrency(s.baseSalaryCents || 0)}/mo`})
@@ -3219,12 +3238,37 @@ export default function AdminPage() {
               </label>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
                 Salary Month
-                <input className="input" type="month" value={payMonth} onChange={(e) => setPayMonth(e.target.value)} />
+                <input
+                  className="input"
+                  type="month"
+                  value={payMonth}
+                  onChange={(e) => {
+                    const ym = e.target.value;
+                    setPayMonth(ym);
+                    if (ym && ym.includes('-')) {
+                      const [y, m] = ym.split('-').map(Number);
+                      const lastDay = new Date(y, m, 0).getDate() || 30;
+                      setPayFromDate(`${ym}-01`);
+                      setPayToDate(`${ym}-${String(lastDay).padStart(2, '0')}`);
+                      setPayDays(String(lastDay));
+                    }
+                  }}
+                />
               </label>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
-                Days Worked
-                <input className="input" type="number" min="0" max="31" placeholder="Days Worked" value={payDays} onChange={(e) => setPayDays(e.target.value)} />
+                From Date
+                <input className="input" type="date" value={payFromDate} onChange={(e) => setPayFromDate(e.target.value)} />
               </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                To Date
+                <input className="input" type="date" value={payToDate} onChange={(e) => setPayToDate(e.target.value)} />
+              </label>
+              {!payAttendanceOnly && (
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                  Manual Days Worked
+                  <input className="input" type="number" min="0" max="31" placeholder="Days Worked" value={payDays} onChange={(e) => setPayDays(e.target.value)} />
+                </label>
+              )}
               <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
                 Bonus / Overtime (₹)
                 <input className="input" type="number" min="0" placeholder="Bonus (₹)" value={payBonus} onChange={(e) => setPayBonus(e.target.value)} />
@@ -3246,6 +3290,14 @@ export default function AdminPage() {
                 <input className="input" placeholder="Notes (optional)" value={payNotes} onChange={(e) => setPayNotes(e.target.value)} />
               </label>
             </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
+              <input
+                type="checkbox"
+                checked={payAttendanceOnly}
+                onChange={(e) => setPayAttendanceOnly(e.target.checked)}
+              />
+              Generate salary ONLY for Present days in selected From–To date range (skips staff with 0 present days)
+            </label>
             <button type="submit" className="btn btn-primary" style={{ width: 'fit-content' }}>
               Generate Salary Record
             </button>

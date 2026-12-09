@@ -1437,6 +1437,9 @@ export function createAdminRouter(db: DatabaseSync): Router {
     const body = req.body as {
       staffId?: string;
       payMonth?: string;
+      fromDate?: string;
+      toDate?: string;
+      attendanceOnly?: boolean;
       daysWorked?: number;
       bonusCents?: number;
       deductionsCents?: number;
@@ -1449,63 +1452,105 @@ export function createAdminRouter(db: DatabaseSync): Router {
       return;
     }
 
-    const staff = db
-      .prepare('SELECT id, name, role, aadhar_number, base_salary_cents, salary_type, daily_salary_cents FROM staff_users WHERE id = ?')
-      .get(body.staffId) as
-      | {
-          id: string;
-          name: string;
-          role: StaffRole;
-          aadhar_number: string;
-          base_salary_cents: number;
-          salary_type?: 'MONTHLY' | 'DAILY';
-          daily_salary_cents?: number;
-        }
-      | undefined;
+    const payMonth = body.payMonth.trim();
+    const [yrStr, moStr] = payMonth.split('-');
+    const yr = Number(yrStr || new Date().getFullYear());
+    const mo = Number(moStr || new Date().getMonth() + 1);
+    const daysInMonth = new Date(yr, mo, 0).getDate() || 30;
+    const fromDate = body.fromDate?.trim() || `${payMonth}-01`;
+    const toDate = body.toDate?.trim() || `${payMonth}-${String(daysInMonth).padStart(2, '0')}`;
+    const useAttendance = body.attendanceOnly ?? (body.staffId === '__ALL__' || Boolean(body.fromDate || body.toDate));
 
-    if (!staff) {
+    type StaffPayRow = {
+      id: string;
+      name: string;
+      role: StaffRole;
+      aadhar_number: string;
+      base_salary_cents: number;
+      salary_type?: 'MONTHLY' | 'DAILY';
+      daily_salary_cents?: number;
+    };
+
+    const targets: StaffPayRow[] =
+      body.staffId === '__ALL__'
+        ? (db
+            .prepare(
+              'SELECT id, name, role, aadhar_number, base_salary_cents, salary_type, daily_salary_cents FROM staff_users WHERE is_active = 1 ORDER BY name ASC'
+            )
+            .all() as StaffPayRow[])
+        : (() => {
+            const one = db
+              .prepare(
+                'SELECT id, name, role, aadhar_number, base_salary_cents, salary_type, daily_salary_cents FROM staff_users WHERE id = ?'
+              )
+              .get(body.staffId) as StaffPayRow | undefined;
+            return one ? [one] : [];
+          })();
+
+    if (targets.length === 0) {
       res.status(404).json({ error: 'Staff user not found' });
       return;
     }
 
-    const daysWorked = Math.max(0, Math.min(31, Math.round(Number(body.daysWorked ?? 30))));
-    const proRatedBase =
-      staff.salary_type === 'DAILY' || (Number(staff.daily_salary_cents || 0) > 0 && staff.base_salary_cents === 0)
-        ? Math.round(Number(staff.daily_salary_cents || 0) * daysWorked)
-        : Math.round((staff.base_salary_cents * daysWorked) / 30);
     const bonusCents = Math.max(0, Math.round(Number(body.bonusCents || 0)));
     const deductionsCents = Math.max(0, Math.round(Number(body.deductionsCents || 0)));
-    const netPayCents = Math.max(0, proRatedBase + bonusCents - deductionsCents);
-    const id = `payr_${crypto.randomUUID().slice(0, 8)}`;
     const now = new Date().toISOString();
+    const created: StaffPayrollRecord[] = [];
+    const skippedZeroPresent: string[] = [];
 
-    db.prepare(
-      `INSERT INTO staff_payroll (
-        id, staff_id, pay_month, days_worked, base_salary_cents, bonus_cents,
-        deductions_cents, net_pay_cents, payment_mode, status, notes, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`
-    ).run(
-      id,
-      staff.id,
-      body.payMonth.trim(),
-      daysWorked,
-      proRatedBase,
-      bonusCents,
-      deductionsCents,
-      netPayCents,
-      body.paymentMode || 'UPI',
-      (body.notes || '').trim(),
-      now
-    );
+    for (const staff of targets) {
+      let daysWorked = Math.max(0, Math.min(31, Math.round(Number(body.daysWorked ?? daysInMonth))));
+      if (useAttendance) {
+        const att = db
+          .prepare(
+            `SELECT COUNT(DISTINCT work_date) as cnt
+             FROM staff_attendance
+             WHERE staff_id = ? AND work_date >= ? AND work_date <= ?`
+          )
+          .get(staff.id, fromDate, toDate) as { cnt: number };
+        daysWorked = Number(att?.cnt || 0);
+        if (daysWorked <= 0) {
+          skippedZeroPresent.push(staff.name);
+          continue;
+        }
+      }
 
-    res.status(201).json({
-      record: {
+      const proRatedBase =
+        staff.salary_type === 'DAILY' || (Number(staff.daily_salary_cents || 0) > 0 && staff.base_salary_cents === 0)
+          ? Math.round(Number(staff.daily_salary_cents || 0) * daysWorked)
+          : Math.round((staff.base_salary_cents * daysWorked) / daysInMonth);
+      const netPayCents = Math.max(0, proRatedBase + bonusCents - deductionsCents);
+      const id = `payr_${crypto.randomUUID().slice(0, 8)}`;
+      const noteText =
+        (body.notes || '').trim() ||
+        (useAttendance ? `Attendance ${fromDate} to ${toDate} (${daysWorked}/${daysInMonth}d)` : '');
+
+      db.prepare(
+        `INSERT INTO staff_payroll (
+          id, staff_id, pay_month, days_worked, base_salary_cents, bonus_cents,
+          deductions_cents, net_pay_cents, payment_mode, status, notes, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?)`
+      ).run(
+        id,
+        staff.id,
+        payMonth,
+        daysWorked,
+        proRatedBase,
+        bonusCents,
+        deductionsCents,
+        netPayCents,
+        body.paymentMode || 'UPI',
+        noteText,
+        now
+      );
+
+      created.push({
         id,
         staffId: staff.id,
         staffName: staff.name,
         staffRole: staff.role,
         aadharNumber: staff.aadhar_number || '',
-        payMonth: body.payMonth.trim(),
+        payMonth,
         daysWorked,
         baseSalaryCents: proRatedBase,
         bonusCents,
@@ -1514,9 +1559,23 @@ export function createAdminRouter(db: DatabaseSync): Router {
         paymentMode: body.paymentMode || 'UPI',
         status: 'PENDING',
         paidAt: null,
-        notes: (body.notes || '').trim(),
+        notes: noteText,
         createdAt: now,
-      } satisfies StaffPayrollRecord,
+      });
+    }
+
+    if (created.length === 0 && body.staffId !== '__ALL__') {
+      res.status(400).json({
+        error: `${targets[0].name} has 0 present days between ${fromDate} and ${toDate}. Punch in attendance first or uncheck attendance-only.`,
+      });
+      return;
+    }
+
+    res.status(201).json({
+      record: created[0],
+      records: created,
+      generatedCount: created.length,
+      skippedZeroPresent,
     });
   });
 
