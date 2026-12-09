@@ -1430,6 +1430,11 @@ export function createSystemRouter(db: DatabaseSync): Router {
     }
 
     try {
+      try {
+        execFileSync('git', ['checkout', '--', 'package-lock.json'], { cwd: root, encoding: 'utf8', timeout: 5000 });
+      } catch {
+        // ignore if unchanged
+      }
       const pullOut = execFileSync('git', ['pull', 'origin', 'main'], {
         cwd: root,
         encoding: 'utf8',

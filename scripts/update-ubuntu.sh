@@ -18,6 +18,7 @@ fi
 
 echo "[BistroPOS Update] 2. Pulling latest code from Git (origin/main)..."
 cd "$APP_DIR"
+git checkout -- package-lock.json 2>/dev/null || true
 git pull origin main
 sed -i 's/\r$//' scripts/setup-ubuntu-systemd.sh scripts/update-ubuntu.sh
 
