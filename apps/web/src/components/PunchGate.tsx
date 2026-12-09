@@ -35,6 +35,15 @@ export function PunchGate({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     void loadShift();
+    const handler = () => void loadShift();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('bistropos-attendance-changed', handler);
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('bistropos-attendance-changed', handler);
+      }
+    };
   }, [loadShift]);
 
   // Public display / login routes are never blocked

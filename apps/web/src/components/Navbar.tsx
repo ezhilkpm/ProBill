@@ -12,6 +12,23 @@ export function Navbar() {
   const [webLogoUrl, setWebLogoUrl] = useState('');
   const [brandName, setBrandName] = useState('');
   const [activeShift, setActiveShift] = useState<StaffAttendanceRecord | null>(null);
+  const [punchBusy, setPunchBusy] = useState(false);
+  const [punchModal, setPunchModal] = useState<{
+    kind: 'IN' | 'OUT' | 'ERROR';
+    title: string;
+    dateStr: string;
+    timeStr: string;
+    durationStr?: string;
+    errorMsg?: string;
+  } | null>(null);
+
+  const formatWorkedDuration = (inIso: string, outIso: string) => {
+    const diffMs = Math.max(0, new Date(outIso).getTime() - new Date(inIso).getTime());
+    const totalMins = Math.round(diffMs / 60000);
+    const hrs = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    return `${hrs} hr${hrs === 1 ? '' : 's'} ${mins} min${mins === 1 ? '' : 's'} worked`;
+  };
 
   const loadShift = useCallback(() => {
     if (!user) {
@@ -123,10 +140,33 @@ export function Navbar() {
               {activeShift ? (
                 <button
                   type="button"
+                  disabled={punchBusy}
                   onClick={async () => {
-                    await api.punchOut('Staff self punch-out');
-                    setActiveShift(null);
-                    if (typeof window !== 'undefined') window.location.reload();
+                    setPunchBusy(true);
+                    try {
+                      const res = await api.punchOut('Staff self punch-out');
+                      const rec = res.record;
+                      setActiveShift(null);
+                      const inT = new Date(rec.punchInAt).toLocaleTimeString('en-IN');
+                      const outT = rec.punchOutAt ? new Date(rec.punchOutAt).toLocaleTimeString('en-IN') : new Date().toLocaleTimeString('en-IN');
+                      setPunchModal({
+                        kind: 'OUT',
+                        title: '🙏 Thanks for Punch Out!',
+                        dateStr: new Date(rec.punchInAt).toLocaleDateString('en-IN'),
+                        timeStr: `Punch In: ${inT}  →  Punch Out: ${outT}`,
+                        durationStr: formatWorkedDuration(rec.punchInAt, rec.punchOutAt || new Date().toISOString()),
+                      });
+                    } catch (err) {
+                      setPunchModal({
+                        kind: 'ERROR',
+                        title: '⚠️ Punch Out Error',
+                        dateStr: new Date().toLocaleDateString('en-IN'),
+                        timeStr: new Date().toLocaleTimeString('en-IN'),
+                        errorMsg: err instanceof Error ? err.message : 'Unable to punch out. Please try again.',
+                      });
+                    } finally {
+                      setPunchBusy(false);
+                    }
                   }}
                   title={`Punched in at ${new Date(activeShift.punchInAt).toLocaleTimeString('en-IN')}`}
                   style={{
@@ -140,15 +180,37 @@ export function Navbar() {
                     fontWeight: 700,
                   }}
                 >
-                  🟢 {new Date(activeShift.punchInAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · 🔴 Punch Out
+                  {punchBusy
+                    ? '⏳...'
+                    : `🟢 ${new Date(activeShift.punchInAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })} · 🔴 Punch Out`}
                 </button>
               ) : (
                 <button
                   type="button"
+                  disabled={punchBusy}
                   onClick={async () => {
-                    const res = await api.punchIn('Staff self punch-in');
-                    setActiveShift(res.record);
-                    if (typeof window !== 'undefined') window.dispatchEvent(new Event('bistropos-attendance-changed'));
+                    setPunchBusy(true);
+                    try {
+                      const res = await api.punchIn('Staff self punch-in');
+                      setActiveShift(res.record);
+                      if (typeof window !== 'undefined') window.dispatchEvent(new Event('bistropos-attendance-changed'));
+                      setPunchModal({
+                        kind: 'IN',
+                        title: '✅ Your Today Attendance Marked as PRESENT',
+                        dateStr: new Date(res.record.punchInAt).toLocaleDateString('en-IN'),
+                        timeStr: `Punch In Time: ${new Date(res.record.punchInAt).toLocaleTimeString('en-IN')}`,
+                      });
+                    } catch (err) {
+                      setPunchModal({
+                        kind: 'ERROR',
+                        title: '⚠️ Punch In Failed',
+                        dateStr: new Date().toLocaleDateString('en-IN'),
+                        timeStr: new Date().toLocaleTimeString('en-IN'),
+                        errorMsg: err instanceof Error ? err.message : 'Unable to punch in. Please sign out and sign in again.',
+                      });
+                    } finally {
+                      setPunchBusy(false);
+                    }
                   }}
                   style={{
                     background: '#7c2d12',
@@ -161,7 +223,7 @@ export function Navbar() {
                     fontWeight: 700,
                   }}
                 >
-                  ⏱️ Punch In
+                  {punchBusy ? '⏳ Punching In...' : '⏱️ Punch In'}
                 </button>
               )}
               <span>
@@ -188,6 +250,60 @@ export function Navbar() {
           )}
         </div>
       </div>
+      {punchModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+            zIndex: 100,
+          }}
+        >
+          <div
+            className="card"
+            style={{
+              maxWidth: 440,
+              width: '100%',
+              textAlign: 'center',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+              borderTop: `4px solid ${punchModal.kind === 'IN' ? '#16a34a' : punchModal.kind === 'OUT' ? '#007185' : '#b12704'}`,
+            }}
+          >
+            <h2 style={{ margin: 0, fontSize: 19 }}>{punchModal.title}</h2>
+            <div style={{ fontSize: 14, color: '#0f1111', background: '#f7fafa', padding: 10, borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div>Date: <strong>{punchModal.dateStr}</strong></div>
+              <div><strong>{punchModal.timeStr}</strong></div>
+              {punchModal.durationStr && (
+                <div style={{ color: '#007600', fontWeight: 800, fontSize: 15, marginTop: 4 }}>
+                  ⏱️ {punchModal.durationStr} · Attendance Closed
+                </div>
+              )}
+              {punchModal.errorMsg && (
+                <div style={{ color: '#b12704', fontWeight: 700 }}>{punchModal.errorMsg}</div>
+              )}
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                const kind = punchModal.kind;
+                setPunchModal(null);
+                if (kind === 'OUT' && typeof window !== 'undefined') {
+                  window.dispatchEvent(new Event('bistropos-attendance-changed'));
+                }
+              }}
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
     </header>
   );
 }
