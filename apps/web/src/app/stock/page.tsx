@@ -1,17 +1,21 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import type {
-  DailyMakePlanRow,
-  DishIngredient,
-  MenuItem,
-  StockIngredient,
-  StockMovement,
+import {
+  formatCurrency,
+  type DailyMakePlanRow,
+  type DishIngredient,
+  type MenuItem,
+  type PurchaseRecord,
+  type StockIngredient,
+  type StockMovement,
+  type VendorRecord,
+  type VendorRestockGroup,
 } from '@amazon-model/shared';
 import { usePosStore } from '@/lib/store';
 import { BulkAndOcrPanel } from '@/components/BulkAndOcrPanel';
 
-type StockTab = 'stock' | 'recipes' | 'plan';
+type StockTab = 'stock' | 'recipes' | 'plan' | 'purchases';
 
 const INDIAN_MARKET_UNITS = [
   'KG',
@@ -27,9 +31,29 @@ const INDIAN_MARKET_UNITS = [
 export default function StockPage() {
   const { api } = usePosStore();
   const [tab, setTab] = useState<StockTab>('stock');
-  const [printMode, setPrintMode] = useState<'stock' | 'restock'>('stock');
+  const [printMode, setPrintMode] = useState<'stock' | 'restock' | 'purchases'>('stock');
   const [ingredients, setIngredients] = useState<StockIngredient[]>([]);
   const [movements, setMovements] = useState<StockMovement[]>([]);
+  const [stockMinDays, setStockMinDays] = useState('1');
+  const [stockMaxDays, setStockMaxDays] = useState('10');
+  const [vendorRestockGroups, setVendorRestockGroups] = useState<VendorRestockGroup[]>([]);
+  const [vendors, setVendors] = useState<VendorRecord[]>([]);
+  const [purchases, setPurchases] = useState<PurchaseRecord[]>([]);
+  const [purVendorId, setPurVendorId] = useState('');
+  const [purIngId, setPurIngId] = useState('');
+  const [purItemName, setPurItemName] = useState('');
+  const [purQty, setPurQty] = useState('10');
+  const [purUnit, setPurUnit] = useState('KG');
+  const [purAmount, setPurAmount] = useState('');
+  const [purStatus, setPurStatus] = useState<'PAID' | 'BORROW' | 'PARTIAL'>('PAID');
+  const [purPaid, setPurPaid] = useState('');
+  const [purMode, setPurMode] = useState<'CASH' | 'UPI' | 'BANK'>('CASH');
+  const [purDate, setPurDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [purNotes, setPurNotes] = useState('');
+  const [filterVendorId, setFilterVendorId] = useState('');
+  const [filterStatus, setFilterStatus] = useState('');
+  const [filterFrom, setFilterFrom] = useState('');
+  const [filterTo, setFilterTo] = useState('');
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [recipes, setRecipes] = useState<Record<string, DishIngredient[]>>({});
   const [plan, setPlan] = useState<DailyMakePlanRow[]>([]);
@@ -50,21 +74,39 @@ export default function StockPage() {
   const [addIngQty, setAddIngQty] = useState('100');
 
   const loadAll = useCallback(async () => {
-    const [sRes, mRes, rRes, pRes] = await Promise.all([
+    const [sRes, mRes, rRes, pRes, vRes, purRes] = await Promise.all([
       api.getStock(),
       api.getMenu({ includeUnavailable: true }),
       api.getMenuRecipes(),
       api.getDailyMakePlan(planDate),
+      api.getVendors().catch(() => ({ vendors: [] as VendorRecord[] })),
+      api
+        .getPurchases({
+          vendorId: filterVendorId || undefined,
+          paymentStatus: filterStatus || undefined,
+          fromDate: filterFrom || undefined,
+          toDate: filterTo || undefined,
+        })
+        .catch(() => ({ purchases: [] as PurchaseRecord[] })),
     ]);
     setIngredients(sRes.ingredients);
     setMovements(sRes.movements);
+    if (sRes.stockMinDays) setStockMinDays(String(sRes.stockMinDays));
+    if (sRes.stockMaxDays) setStockMaxDays(String(sRes.stockMaxDays));
+    setVendorRestockGroups(sRes.vendorRestockGroups || []);
     setMenuItems(mRes.items);
     setRecipes(rRes.recipes);
     setPlan(pRes.plan);
+    setVendors(vRes.vendors || []);
+    setPurchases(purRes.purchases || []);
     if (!addIngId && sRes.ingredients.length > 0) {
       setAddIngId(sRes.ingredients[0].id);
     }
-  }, [api, planDate, addIngId]);
+    if (!purIngId && sRes.ingredients.length > 0) {
+      setPurIngId(sRes.ingredients[0].id);
+      setPurUnit(sRes.ingredients[0].unit);
+    }
+  }, [api, planDate, addIngId, purIngId, filterVendorId, filterStatus, filterFrom, filterTo]);
 
   useEffect(() => {
     void loadAll();
@@ -89,11 +131,36 @@ export default function StockPage() {
   const lowStockItems = ingredients.filter((i) => i.isLowStock);
   const restockHistory = movements.filter((m) => m.movementType === 'RESTOCK');
 
-  const triggerPrint = (mode: 'stock' | 'restock') => {
+  const triggerPrint = (mode: 'stock' | 'restock' | 'purchases') => {
     setPrintMode(mode);
     setTimeout(() => {
       if (typeof window !== 'undefined') window.print();
     }, 80);
+  };
+
+  const exportPurchasesCsv = () => {
+    const header = ['Date', 'Vendor', 'Item', 'Qty', 'Unit', 'Total Amount (INR)', 'Paid (INR)', 'Balance/Borrow (INR)', 'Status', 'Mode', 'Notes'];
+    const rows = purchases.map((p) => [
+      p.purchaseDate,
+      `"${p.vendorName.replace(/"/g, '""')}"`,
+      `"${p.itemName.replace(/"/g, '""')}"`,
+      p.qty,
+      p.unit,
+      (p.amountCents / 100).toFixed(2),
+      (p.paidCents / 100).toFixed(2),
+      (p.balanceCents / 100).toFixed(2),
+      p.paymentStatus,
+      p.paymentMode,
+      `"${(p.notes || '').replace(/"/g, '""')}"`,
+    ]);
+    const csv = [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `purchase-history-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -104,12 +171,48 @@ export default function StockPage() {
           <h1 style={{ margin: 0, fontSize: 20 }}>
             {printMode === 'stock'
               ? 'BistroPOS — Available Stock Sheet'
-              : 'BistroPOS — Market Restock & Purchase List'}
+              : printMode === 'purchases'
+                ? 'BistroPOS — Purchase History (Vendor, Paid & Borrow)'
+                : 'BistroPOS — Market & Vendor-Wise Restock List'}
           </h1>
           <div style={{ fontSize: 12 }}>Generated: {new Date().toLocaleString('en-IN')}</div>
         </div>
 
-        {printMode === 'stock' ? (
+        {printMode === 'purchases' ? (
+          <>
+            <h2 style={{ fontSize: 15, margin: '10px 0 6px' }}>
+              Purchase History ({purchases.length} Records)
+            </h2>
+            <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: 16 }}>
+              <thead>
+                <tr style={{ borderBottom: '1px solid #000', textAlign: 'left' }}>
+                  <th style={{ padding: 5 }}>Date</th>
+                  <th style={{ padding: 5 }}>Vendor</th>
+                  <th style={{ padding: 5 }}>Item</th>
+                  <th style={{ padding: 5 }}>Qty</th>
+                  <th style={{ padding: 5 }}>Amount</th>
+                  <th style={{ padding: 5 }}>Paid</th>
+                  <th style={{ padding: 5 }}>Borrow/Due</th>
+                  <th style={{ padding: 5 }}>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {purchases.map((p) => (
+                  <tr key={p.id} style={{ borderBottom: '1px solid #ddd' }}>
+                    <td style={{ padding: 5 }}>{p.purchaseDate}</td>
+                    <td style={{ padding: 5 }}>{p.vendorName}</td>
+                    <td style={{ padding: 5 }}>{p.itemName}</td>
+                    <td style={{ padding: 5 }}>{p.qty} {p.unit}</td>
+                    <td style={{ padding: 5, fontWeight: 700 }}>{formatCurrency(p.amountCents)}</td>
+                    <td style={{ padding: 5 }}>{formatCurrency(p.paidCents)}</td>
+                    <td style={{ padding: 5 }}>{formatCurrency(p.balanceCents)}</td>
+                    <td style={{ padding: 5, fontWeight: 700 }}>{p.paymentStatus}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        ) : printMode === 'stock' ? (
           <>
             <h2 style={{ fontSize: 15, margin: '10px 0 6px' }}>
               Available Stock Inventory ({ingredients.length} Items)
@@ -177,6 +280,22 @@ export default function StockPage() {
               </table>
             )}
 
+            <h2 style={{ fontSize: 15, margin: '10px 0 6px' }}>Vendor-Wise Restock Order Summary</h2>
+            {vendorRestockGroups.map((vg) => (
+              <div key={vg.vendorId} style={{ marginBottom: 12, border: '1px solid #ccc', padding: 8 }}>
+                <strong>
+                  {vg.vendorName} {vg.vendorPhone ? `(${vg.vendorPhone})` : ''}
+                </strong>
+                <ul style={{ margin: '4px 0', paddingLeft: 18 }}>
+                  {vg.items.map((it) => (
+                    <li key={it.ingredientId}>
+                      {it.name}: Order <strong>{it.recommendedRestockQty} {it.unit}</strong> (Current: {it.currentQty} {it.unit} · Target {stockMaxDays}d: {it.autoMaxQty} {it.unit})
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+
             <h2 style={{ fontSize: 15, margin: '10px 0 6px' }}>Recent Restock Log</h2>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
@@ -230,10 +349,87 @@ export default function StockPage() {
           {tabBtn('stock', '📦 Stock & Restock')}
           {tabBtn('recipes', '🥗 Dish Ingredients (Gemini AI)')}
           {tabBtn('plan', '📋 Daily Make Plan & Portions')}
+          {tabBtn('purchases', '🧾 Purchase History & Vendor Orders')}
         </div>
 
         {tab === 'stock' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10, borderLeft: '4px solid var(--amz-orange)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                <div>
+                  <strong style={{ fontSize: 15 }}>📐 Stock Plan Setup (Minimum Days → Maximum Days Auto-Restock)</strong>
+                  <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                    Example: Daily usage 50 KG × Min 1 day = triggers restock at 50 KG → calculates Max 10 days = 500 KG needed.
+                  </div>
+                </div>
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    await api.updateStockPlanDays({
+                      stockMinDays: Math.max(1, Number(stockMinDays || 1)),
+                      stockMaxDays: Math.max(1, Number(stockMaxDays || 10)),
+                    });
+                    await loadAll();
+                    notify(`✅ Updated Stock Plan: Min ${stockMinDays} day(s) → Max ${stockMaxDays} day(s)`);
+                  }}
+                  style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}
+                >
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, fontWeight: 700 }}>
+                    Min Stock (Days)
+                    <input className="input" type="number" min="1" max="90" style={{ width: 95 }} value={stockMinDays} onChange={(e) => setStockMinDays(e.target.value)} />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 11, fontWeight: 700 }}>
+                    Max / Restock (Days)
+                    <input className="input" type="number" min="1" max="180" style={{ width: 105 }} value={stockMaxDays} onChange={(e) => setStockMaxDays(e.target.value)} />
+                  </label>
+                  <button type="submit" className="btn btn-primary">
+                    Save Plan Days
+                  </button>
+                </form>
+              </div>
+            </div>
+
+            {vendorRestockGroups.length > 0 && (
+              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <div>
+                    <strong style={{ fontSize: 15 }}>🚚 Vendor-Wise Restock Order Details ({vendorRestockGroups.length} Vendor Group(s))</strong>
+                    <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                      Materials grouped by the vendor who previously supplied them, calculated for {stockMaxDays} day(s) max stock.
+                    </div>
+                  </div>
+                  <button type="button" onClick={() => triggerPrint('restock')} className="btn btn-secondary" style={{ fontSize: 12 }}>
+                    🖨️ Print Vendor-Wise Restock
+                  </button>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 10 }}>
+                  {vendorRestockGroups.map((vg) => (
+                    <div key={vg.vendorId} style={{ border: '1px solid var(--amz-border)', borderRadius: 8, padding: 10, background: '#fafafa', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <strong>{vg.vendorName}</strong>
+                        <span style={{ fontSize: 12, color: 'var(--amz-muted)' }}>{vg.vendorPhone || 'No phone'}</span>
+                      </div>
+                      {vg.items.map((it) => (
+                        <div key={it.ingredientId} style={{ fontSize: 12, display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #eee', paddingTop: 4 }}>
+                          <span>
+                            <strong>{it.name}</strong> (Now: {it.currentQty} {it.unit} · {it.dailyUsageQty}/day)
+                          </span>
+                          <span style={{ fontWeight: 800, color: '#b12704' }}>
+                            Order {it.recommendedRestockQty} {it.unit}
+                          </span>
+                        </div>
+                      ))}
+                      {vg.totalEstimatedCostCents > 0 && (
+                        <div style={{ fontSize: 12, fontWeight: 700, borderTop: '1px solid #ddd', paddingTop: 4, textAlign: 'right', color: '#007600' }}>
+                          Est. Total: {formatCurrency(vg.totalEstimatedCostCents)}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <BulkAndOcrPanel mode="STOCK" onUploaded={loadAll} />
             <form
               onSubmit={async (e) => {
@@ -742,6 +938,214 @@ export default function StockPage() {
                               >
                                 {item.shortageQty > 0 ? 'NEED RESTOCK' : 'SUFFICIENT'}
                               </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
+        {tab === 'purchases' && (() => {
+          const totalPurCents = purchases.reduce((s, p) => s + p.amountCents, 0);
+          const totalPaidCents = purchases.reduce((s, p) => s + p.paidCents, 0);
+          const totalBorrowCents = purchases.reduce((s, p) => s + p.balanceCents, 0);
+
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const amt = Math.round(Number(purAmount || 0) * 100);
+                  if (amt <= 0) return;
+                  await api.createPurchase({
+                    vendorId: purVendorId || undefined,
+                    ingredientId: purIngId || undefined,
+                    itemName: purItemName.trim() || undefined,
+                    qty: Number(purQty || 0),
+                    unit: purUnit,
+                    amountCents: amt,
+                    paymentStatus: purStatus,
+                    paidCents: purStatus === 'PARTIAL' ? Math.round(Number(purPaid || 0) * 100) : undefined,
+                    paymentMode: purMode,
+                    purchaseDate: purDate,
+                    notes: purNotes,
+                  });
+                  setPurAmount('');
+                  setPurPaid('');
+                  setPurNotes('');
+                  setPurItemName('');
+                  await loadAll();
+                  notify('✅ Purchase saved, stock restocked, and vendor ledger updated!');
+                }}
+                className="card"
+                style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+              >
+                <h2 style={{ margin: 0, fontSize: 18 }}>➕ Record Stock Purchase (Paid / Borrow)</h2>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: 10 }}>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                    Vendor / Supplier
+                    <select className="input" value={purVendorId} onChange={(e) => setPurVendorId(e.target.value)}>
+                      <option value="">Direct Market Purchase</option>
+                      {vendors.map((v) => (
+                        <option key={v.id} value={v.id}>{v.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                    Ingredient (Auto-Restock)
+                    <select
+                      className="input"
+                      value={purIngId}
+                      onChange={(e) => {
+                        setPurIngId(e.target.value);
+                        const found = ingredients.find((i) => i.id === e.target.value);
+                        if (found) setPurUnit(found.unit);
+                      }}
+                    >
+                      <option value="">Custom / Non-Stock Item</option>
+                      {ingredients.map((i) => (
+                        <option key={i.id} value={i.id}>{i.name} ({i.unit})</option>
+                      ))}
+                    </select>
+                  </label>
+                  {!purIngId && (
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                      Custom Item Name
+                      <input className="input" placeholder="Item Name" value={purItemName} onChange={(e) => setPurItemName(e.target.value)} />
+                    </label>
+                  )}
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                    Quantity ({purUnit})
+                    <input className="input" type="number" min="0" step="0.1" value={purQty} onChange={(e) => setPurQty(e.target.value)} />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                    Total Amount (₹) *
+                    <input className="input" type="number" min="1" placeholder="e.g. 5000" value={purAmount} onChange={(e) => setPurAmount(e.target.value)} required />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                    Payment Status
+                    <select className="input" value={purStatus} onChange={(e) => setPurStatus(e.target.value as 'PAID' | 'BORROW' | 'PARTIAL')}>
+                      <option value="PAID">PAID (Full Paid)</option>
+                      <option value="BORROW">BORROW (Credit / Pay Later)</option>
+                      <option value="PARTIAL">PARTIAL (Part Paid)</option>
+                    </select>
+                  </label>
+                  {purStatus === 'PARTIAL' && (
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                      Paid Now (₹)
+                      <input className="input" type="number" min="0" value={purPaid} onChange={(e) => setPurPaid(e.target.value)} />
+                    </label>
+                  )}
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                    Payment Mode
+                    <select className="input" value={purMode} onChange={(e) => setPurMode(e.target.value as 'CASH' | 'UPI' | 'BANK')}>
+                      <option value="CASH">Cash</option>
+                      <option value="UPI">UPI</option>
+                      <option value="BANK">Bank Transfer</option>
+                    </select>
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                    Purchase Date
+                    <input className="input" type="date" value={purDate} onChange={(e) => setPurDate(e.target.value)} />
+                  </label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+                    Notes / Bill No
+                    <input className="input" placeholder="Invoice / Notes" value={purNotes} onChange={(e) => setPurNotes(e.target.value)} />
+                  </label>
+                </div>
+                <button type="submit" className="btn btn-primary" style={{ width: 'fit-content' }}>
+                  💾 Save Purchase &amp; Restock
+                </button>
+              </form>
+
+              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                  <div>
+                    <h2 style={{ margin: 0, fontSize: 18 }}>🧾 Purchase History ({purchases.length})</h2>
+                    <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                      Total: <strong>{formatCurrency(totalPurCents)}</strong> · Paid:{' '}
+                      <strong style={{ color: '#007600' }}>{formatCurrency(totalPaidCents)}</strong> · Borrow / Pending:{' '}
+                      <strong style={{ color: '#b12704' }}>{formatCurrency(totalBorrowCents)}</strong>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button type="button" className="btn btn-secondary" onClick={exportPurchasesCsv}>
+                      ⬇️ Export CSV
+                    </button>
+                    <button type="button" className="btn btn-primary" onClick={() => triggerPrint('purchases')}>
+                      🖨️ Print Purchase History
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <select className="input" style={{ width: 180 }} value={filterVendorId} onChange={(e) => setFilterVendorId(e.target.value)}>
+                    <option value="">All Vendors</option>
+                    {vendors.map((v) => (
+                      <option key={v.id} value={v.id}>{v.name}</option>
+                    ))}
+                  </select>
+                  <select className="input" style={{ width: 150 }} value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
+                    <option value="">All Status</option>
+                    <option value="PAID">PAID</option>
+                    <option value="BORROW">BORROW</option>
+                    <option value="PARTIAL">PARTIAL</option>
+                  </select>
+                  <input type="date" className="input" style={{ width: 'auto' }} value={filterFrom} onChange={(e) => setFilterFrom(e.target.value)} />
+                  <input type="date" className="input" style={{ width: 'auto' }} value={filterTo} onChange={(e) => setFilterTo(e.target.value)} />
+                </div>
+
+                {purchases.length === 0 ? (
+                  <div style={{ fontSize: 13, color: 'var(--amz-muted)' }}>No purchases recorded yet.</div>
+                ) : (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                      <thead>
+                        <tr style={{ textAlign: 'left', borderBottom: '2px solid #eee' }}>
+                          <th style={{ padding: '8px 6px' }}>Date</th>
+                          <th style={{ padding: '8px 6px' }}>Vendor</th>
+                          <th style={{ padding: '8px 6px' }}>Item &amp; Qty</th>
+                          <th style={{ padding: '8px 6px' }}>Amount</th>
+                          <th style={{ padding: '8px 6px' }}>Paid</th>
+                          <th style={{ padding: '8px 6px' }}>Borrow / Due</th>
+                          <th style={{ padding: '8px 6px' }}>Status</th>
+                          <th style={{ padding: '8px 6px' }}>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {purchases.map((p) => (
+                          <tr key={p.id} style={{ borderBottom: '1px solid #eee' }}>
+                            <td style={{ padding: '8px 6px' }}>{p.purchaseDate}</td>
+                            <td style={{ padding: '8px 6px', fontWeight: 700 }}>{p.vendorName}</td>
+                            <td style={{ padding: '8px 6px' }}>{p.itemName} ({p.qty} {p.unit})</td>
+                            <td style={{ padding: '8px 6px', fontWeight: 700 }}>{formatCurrency(p.amountCents)}</td>
+                            <td style={{ padding: '8px 6px', color: '#007600' }}>{formatCurrency(p.paidCents)}</td>
+                            <td style={{ padding: '8px 6px', color: p.balanceCents > 0 ? '#b12704' : '#007600', fontWeight: 700 }}>
+                              {formatCurrency(p.balanceCents)}
+                            </td>
+                            <td style={{ padding: '8px 6px', fontWeight: 700 }}>
+                              {p.paymentStatus === 'PAID' ? '✅ PAID' : p.paymentStatus === 'BORROW' ? '⏳ BORROW' : '🌗 PARTIAL'}
+                            </td>
+                            <td style={{ padding: '8px 6px' }}>
+                              {p.paymentStatus !== 'PAID' && (
+                                <button
+                                  type="button"
+                                  className="btn btn-primary"
+                                  style={{ fontSize: 11, padding: '3px 9px' }}
+                                  onClick={async () => {
+                                    await api.markPurchasePaid(p.id, 'CASH');
+                                    await loadAll();
+                                    notify(`✅ Marked ${p.itemName} purchase as PAID`);
+                                  }}
+                                >
+                                  Mark Paid
+                                </button>
+                              )}
                             </td>
                           </tr>
                         ))}

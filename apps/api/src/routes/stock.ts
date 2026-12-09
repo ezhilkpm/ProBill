@@ -4,8 +4,10 @@ import { Router } from 'express';
 import type {
   DailyMakePlanRow,
   DishIngredient,
+  PurchaseRecord,
   StockIngredient,
   StockMovement,
+  VendorRestockGroup,
 } from '@amazon-model/shared';
 import { requireAuth } from '../auth.js';
 
@@ -242,7 +244,28 @@ export function createStockRouter(db: DatabaseSync): Router {
       current_qty: number;
       min_stock_qty: number;
       cost_per_unit_cents: number;
+      preferred_vendor_id?: string;
     }[];
+
+    const vendorRows = db
+      .prepare('SELECT id, name, phone FROM vendors')
+      .all() as Array<{ id: string; name: string; phone: string }>;
+    const vendorMap = new Map(vendorRows.map((v) => [v.id, v]));
+
+    const lastPurchaseVendors = db
+      .prepare(
+        `SELECT ingredient_id, vendor_id, vendor_name
+         FROM purchase_history
+         WHERE ingredient_id IS NOT NULL AND vendor_id IS NOT NULL
+         ORDER BY purchase_date DESC, created_at DESC`
+      )
+      .all() as Array<{ ingredient_id: string; vendor_id: string; vendor_name: string }>;
+    const lastVendorByIng = new Map<string, string>();
+    for (const lp of lastPurchaseVendors) {
+      if (!lastVendorByIng.has(lp.ingredient_id)) {
+        lastVendorByIng.set(lp.ingredient_id, lp.vendor_id);
+      }
+    }
 
     const moves = db
       .prepare(
@@ -300,6 +323,8 @@ export function createStockRouter(db: DatabaseSync): Router {
           : Math.round(i.min_stock_qty * maxDays * 100) / 100;
       const isLowStock = i.current_qty <= autoMinQty;
       const recommendedRestockQty = isLowStock ? Math.max(0, Math.round((autoMaxQty - i.current_qty) * 100) / 100) : 0;
+      const prefVendorId = (i.preferred_vendor_id || '').trim() || lastVendorByIng.get(i.id) || '';
+      const prefVendor = prefVendorId ? vendorMap.get(prefVendorId) : undefined;
 
       return {
         id: i.id,
@@ -313,8 +338,51 @@ export function createStockRouter(db: DatabaseSync): Router {
         autoMinQty,
         autoMaxQty,
         recommendedRestockQty,
+        preferredVendorId: prefVendor?.id || prefVendorId || '',
+        preferredVendorName: prefVendor?.name || '',
+        preferredVendorPhone: prefVendor?.phone || '',
       };
     });
+
+    const vendorGroupsMap = new Map<string, VendorRestockGroup>();
+    for (const ing of ingredients) {
+      if (!ing.isLowStock) continue;
+      const vId = ing.preferredVendorId || 'UNASSIGNED';
+      const vName = ing.preferredVendorName || 'Unassigned Vendor (Select Vendor on Purchase)';
+      const vPhone = ing.preferredVendorPhone || '';
+      const reqQty =
+        ing.recommendedRestockQty && ing.recommendedRestockQty > 0
+          ? ing.recommendedRestockQty
+          : Math.max(1, Number((ing.autoMaxQty || ing.minStockQty * maxDays) - ing.currentQty));
+      const estCost = Math.round(reqQty * (ing.costPerUnitCents || 0));
+
+      let grp = vendorGroupsMap.get(vId);
+      if (!grp) {
+        grp = {
+          vendorId: vId,
+          vendorName: vName,
+          vendorPhone: vPhone,
+          items: [],
+          totalEstimatedCostCents: 0,
+        };
+        vendorGroupsMap.set(vId, grp);
+      }
+      grp.items.push({
+        ingredientId: ing.id,
+        name: ing.name,
+        unit: ing.unit,
+        currentQty: ing.currentQty,
+        dailyUsageQty: ing.dailyUsageQty || 0,
+        autoMinQty: ing.autoMinQty ?? ing.minStockQty,
+        autoMaxQty: ing.autoMaxQty ?? ing.minStockQty * maxDays,
+        recommendedRestockQty: reqQty,
+        estimatedCostCents: estCost,
+      });
+      grp.totalEstimatedCostCents += estCost;
+    }
+    const vendorRestockGroups = Array.from(vendorGroupsMap.values()).sort((a, b) =>
+      a.vendorId === 'UNASSIGNED' ? 1 : b.vendorId === 'UNASSIGNED' ? -1 : a.vendorName.localeCompare(b.vendorName)
+    );
 
     const movements: StockMovement[] = moves.map((m) => ({
       id: m.id,
@@ -327,7 +395,313 @@ export function createStockRouter(db: DatabaseSync): Router {
       createdAt: m.created_at,
     }));
 
-    res.json({ ingredients, movements });
+    res.json({
+      ingredients,
+      movements,
+      stockMinDays: minDays,
+      stockMaxDays: maxDays,
+      vendorRestockGroups,
+    });
+  });
+
+  router.patch('/plan-days', (req, res) => {
+    const body = req.body as { stockMinDays?: number; stockMaxDays?: number };
+    const minDays = Math.max(1, Math.min(90, Math.round(Number(body.stockMinDays || 1))));
+    const maxDays = Math.max(minDays, Math.min(180, Math.round(Number(body.stockMaxDays || 10))));
+    db.prepare('UPDATE bill_settings SET stock_min_days = ?, stock_max_days = ? WHERE id = ?').run(
+      minDays,
+      maxDays,
+      'default'
+    );
+    res.json({ stockMinDays: minDays, stockMaxDays: maxDays });
+  });
+
+  router.get('/purchases', (req, res) => {
+    const vendorId = typeof req.query.vendorId === 'string' ? req.query.vendorId.trim() : '';
+    const paymentStatus = typeof req.query.paymentStatus === 'string' ? req.query.paymentStatus.trim() : '';
+    const fromDate = typeof req.query.fromDate === 'string' ? req.query.fromDate.trim() : '';
+    const toDate = typeof req.query.toDate === 'string' ? req.query.toDate.trim() : '';
+
+    const clauses: string[] = [];
+    const params: string[] = [];
+    if (vendorId) {
+      clauses.push('vendor_id = ?');
+      params.push(vendorId);
+    }
+    if (paymentStatus) {
+      clauses.push('payment_status = ?');
+      params.push(paymentStatus);
+    }
+    if (fromDate) {
+      clauses.push('purchase_date >= ?');
+      params.push(fromDate);
+    }
+    if (toDate) {
+      clauses.push('purchase_date <= ?');
+      params.push(toDate);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = db
+      .prepare(`SELECT * FROM purchase_history ${where} ORDER BY purchase_date DESC, created_at DESC LIMIT 300`)
+      .all(...params) as Array<{
+      id: string;
+      vendor_id: string | null;
+      vendor_name: string;
+      ingredient_id: string | null;
+      item_name: string;
+      qty: number;
+      unit: string;
+      amount_cents: number;
+      payment_status: 'PAID' | 'BORROW' | 'PARTIAL';
+      paid_cents: number;
+      payment_mode: 'CASH' | 'UPI' | 'BANK';
+      purchase_date: string;
+      notes: string;
+      created_at: string;
+    }>;
+
+    const purchases: PurchaseRecord[] = rows.map((r) => ({
+      id: r.id,
+      vendorId: r.vendor_id,
+      vendorName: r.vendor_name,
+      ingredientId: r.ingredient_id,
+      itemName: r.item_name,
+      qty: Number(r.qty || 0),
+      unit: r.unit || 'KG',
+      amountCents: Number(r.amount_cents || 0),
+      paymentStatus: r.payment_status,
+      paidCents: Number(r.paid_cents || 0),
+      balanceCents: Math.max(0, Number(r.amount_cents || 0) - Number(r.paid_cents || 0)),
+      paymentMode: r.payment_mode,
+      purchaseDate: r.purchase_date,
+      notes: r.notes || '',
+      createdAt: r.created_at,
+    }));
+
+    res.json({ purchases });
+  });
+
+  router.post('/purchases', (req, res) => {
+    const body = req.body as {
+      vendorId?: string;
+      vendorName?: string;
+      ingredientId?: string;
+      itemName?: string;
+      qty?: number;
+      unit?: string;
+      amountCents?: number;
+      paymentStatus?: 'PAID' | 'BORROW' | 'PARTIAL';
+      paidCents?: number;
+      paymentMode?: 'CASH' | 'UPI' | 'BANK';
+      purchaseDate?: string;
+      notes?: string;
+    };
+
+    const amountCents = Math.max(0, Math.round(Number(body.amountCents || 0)));
+    if (amountCents <= 0) {
+      res.status(400).json({ error: 'Positive purchase amount is required' });
+      return;
+    }
+
+    let vendorId: string | null = body.vendorId?.trim() || null;
+    let vendorName = (body.vendorName || '').trim();
+    if (vendorId) {
+      const v = db.prepare('SELECT id, name FROM vendors WHERE id = ?').get(vendorId) as
+        | { id: string; name: string }
+        | undefined;
+      if (v) vendorName = v.name;
+      else vendorId = null;
+    }
+    if (!vendorName) vendorName = 'Direct Market Purchase';
+
+    let ingredientId: string | null = body.ingredientId?.trim() || null;
+    let itemName = (body.itemName || '').trim();
+    let unit = (body.unit || 'KG').trim();
+    if (ingredientId) {
+      const ing = db.prepare('SELECT id, name, unit FROM ingredients WHERE id = ?').get(ingredientId) as
+        | { id: string; name: string; unit: string }
+        | undefined;
+      if (ing) {
+        if (!itemName) itemName = ing.name;
+        if (!body.unit) unit = ing.unit;
+      } else {
+        ingredientId = null;
+      }
+    }
+    if (!itemName) itemName = 'Stock Purchase';
+
+    const qty = Math.max(0, Number(body.qty || 0));
+    const paymentStatus: 'PAID' | 'BORROW' | 'PARTIAL' =
+      body.paymentStatus === 'BORROW' || body.paymentStatus === 'PARTIAL' ? body.paymentStatus : 'PAID';
+    const paidCents =
+      paymentStatus === 'PAID'
+        ? amountCents
+        : paymentStatus === 'BORROW'
+          ? 0
+          : Math.min(amountCents, Math.max(0, Math.round(Number(body.paidCents || 0))));
+    const paymentMode = body.paymentMode || 'CASH';
+    const now = new Date().toISOString();
+    const purchaseDate = body.purchaseDate?.trim() || now.slice(0, 10);
+    const notes = (body.notes || '').trim();
+    const id = `pur_${crypto.randomUUID().slice(0, 8)}`;
+
+    db.prepare(
+      `INSERT INTO purchase_history (
+        id, vendor_id, vendor_name, ingredient_id, item_name, qty, unit,
+        amount_cents, payment_status, paid_cents, payment_mode, purchase_date, notes, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      id,
+      vendorId,
+      vendorName,
+      ingredientId,
+      itemName,
+      qty,
+      unit,
+      amountCents,
+      paymentStatus,
+      paidCents,
+      paymentMode,
+      purchaseDate,
+      notes,
+      now
+    );
+
+    if (ingredientId && qty > 0) {
+      const unitCost = Math.round(amountCents / qty);
+      db.prepare(
+        `UPDATE ingredients
+         SET current_qty = current_qty + ?,
+             cost_per_unit_cents = CASE WHEN ? > 0 THEN ? ELSE cost_per_unit_cents END,
+             preferred_vendor_id = CASE WHEN ? != '' THEN ? ELSE preferred_vendor_id END
+         WHERE id = ?`
+      ).run(qty, unitCost, unitCost, vendorId || '', vendorId || '', ingredientId);
+
+      db.prepare(
+        'INSERT INTO stock_movements (id, ingredient_id, movement_type, qty_delta, notes, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+      ).run(
+        `sm_${crypto.randomUUID().slice(0, 8)}`,
+        ingredientId,
+        'RESTOCK',
+        qty,
+        `Purchase from ${vendorName} (${paymentStatus})`,
+        now
+      );
+    } else if (ingredientId && vendorId) {
+      db.prepare('UPDATE ingredients SET preferred_vendor_id = ? WHERE id = ?').run(vendorId, ingredientId);
+    }
+
+    if (vendorId) {
+      db.prepare(
+        `INSERT INTO vendor_transactions (id, vendor_id, tx_type, amount_cents, payment_method, reference, notes, tx_date, created_at)
+         VALUES (?, ?, 'PURCHASE', ?, ?, ?, ?, ?, ?)`
+      ).run(`vtx_${crypto.randomUUID().slice(0, 8)}`, vendorId, amountCents, paymentMode, id, `${itemName} (${qty} ${unit})`, purchaseDate, now);
+
+      if (paidCents > 0) {
+        db.prepare(
+          `INSERT INTO vendor_transactions (id, vendor_id, tx_type, amount_cents, payment_method, reference, notes, tx_date, created_at)
+           VALUES (?, ?, 'PAYMENT', ?, ?, ?, ?, ?, ?)`
+        ).run(`vtx_${crypto.randomUUID().slice(0, 8)}`, vendorId, paidCents, paymentMode, id, `Paid on purchase ${itemName}`, purchaseDate, now);
+      }
+
+      const balanceDelta = amountCents - paidCents;
+      if (balanceDelta !== 0) {
+        db.prepare('UPDATE vendors SET balance_cents = balance_cents + ? WHERE id = ?').run(balanceDelta, vendorId);
+      }
+    }
+
+    res.status(201).json({
+      purchase: {
+        id,
+        vendorId,
+        vendorName,
+        ingredientId,
+        itemName,
+        qty,
+        unit,
+        amountCents,
+        paymentStatus,
+        paidCents,
+        balanceCents: Math.max(0, amountCents - paidCents),
+        paymentMode,
+        purchaseDate,
+        notes,
+        createdAt: now,
+      } satisfies PurchaseRecord,
+    });
+  });
+
+  router.patch('/purchases/:id/mark-paid', (req, res) => {
+    const id = String(req.params.id);
+    const paymentMode = ((req.body as { paymentMode?: 'CASH' | 'UPI' | 'BANK' })?.paymentMode || 'CASH') as
+      | 'CASH'
+      | 'UPI'
+      | 'BANK';
+    const row = db.prepare('SELECT * FROM purchase_history WHERE id = ?').get(id) as
+      | {
+          id: string;
+          vendor_id: string | null;
+          vendor_name: string;
+          ingredient_id: string | null;
+          item_name: string;
+          qty: number;
+          unit: string;
+          amount_cents: number;
+          paid_cents: number;
+          purchase_date: string;
+          notes: string;
+          created_at: string;
+        }
+      | undefined;
+
+    if (!row) {
+      res.status(404).json({ error: 'Purchase record not found' });
+      return;
+    }
+
+    const remaining = Math.max(0, Number(row.amount_cents) - Number(row.paid_cents));
+    const now = new Date().toISOString();
+    db.prepare("UPDATE purchase_history SET payment_status = 'PAID', paid_cents = amount_cents, payment_mode = ? WHERE id = ?").run(
+      paymentMode,
+      id
+    );
+
+    if (row.vendor_id && remaining > 0) {
+      db.prepare(
+        `INSERT INTO vendor_transactions (id, vendor_id, tx_type, amount_cents, payment_method, reference, notes, tx_date, created_at)
+         VALUES (?, ?, 'PAYMENT', ?, ?, ?, ?, ?, ?)`
+      ).run(
+        `vtx_${crypto.randomUUID().slice(0, 8)}`,
+        row.vendor_id,
+        remaining,
+        paymentMode,
+        id,
+        `Cleared borrow for ${row.item_name}`,
+        now.slice(0, 10),
+        now
+      );
+      db.prepare('UPDATE vendors SET balance_cents = balance_cents - ? WHERE id = ?').run(remaining, row.vendor_id);
+    }
+
+    res.json({
+      purchase: {
+        id: row.id,
+        vendorId: row.vendor_id,
+        vendorName: row.vendor_name,
+        ingredientId: row.ingredient_id,
+        itemName: row.item_name,
+        qty: Number(row.qty || 0),
+        unit: row.unit,
+        amountCents: Number(row.amount_cents),
+        paymentStatus: 'PAID',
+        paidCents: Number(row.amount_cents),
+        balanceCents: 0,
+        paymentMode,
+        purchaseDate: row.purchase_date,
+        notes: row.notes || '',
+        createdAt: row.created_at,
+      } satisfies PurchaseRecord,
+    });
   });
 
   router.post('/ingredients', (req, res) => {

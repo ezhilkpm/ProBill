@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import { Navbar } from '@/components/Navbar';
+import { PunchGate } from '@/components/PunchGate';
 import { PosStoreProvider } from '@/lib/store';
 
 export const metadata: Metadata = {
@@ -15,7 +16,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <PosStoreProvider>
           <Navbar />
           <main className="container" style={{ paddingTop: 18, paddingBottom: 48 }}>
-            {children}
+            <PunchGate>{children}</PunchGate>
           </main>
         </PosStoreProvider>
       </body>

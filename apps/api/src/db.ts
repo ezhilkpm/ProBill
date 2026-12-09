@@ -57,6 +57,34 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS staff_attendance (
+      id TEXT PRIMARY KEY,
+      staff_id TEXT NOT NULL REFERENCES staff_users(id) ON DELETE CASCADE,
+      work_date TEXT NOT NULL,
+      punch_in_at TEXT NOT NULL,
+      punch_out_at TEXT,
+      marked_by_admin INTEGER NOT NULL DEFAULT 0,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS purchase_history (
+      id TEXT PRIMARY KEY,
+      vendor_id TEXT REFERENCES vendors(id) ON DELETE SET NULL,
+      vendor_name TEXT NOT NULL,
+      ingredient_id TEXT REFERENCES ingredients(id) ON DELETE SET NULL,
+      item_name TEXT NOT NULL,
+      qty REAL NOT NULL DEFAULT 0,
+      unit TEXT NOT NULL DEFAULT 'KG',
+      amount_cents INTEGER NOT NULL,
+      payment_status TEXT NOT NULL DEFAULT 'PAID',
+      paid_cents INTEGER NOT NULL DEFAULT 0,
+      payment_mode TEXT NOT NULL DEFAULT 'CASH',
+      purchase_date TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS dining_tables (
       id TEXT PRIMARY KEY,
       table_number TEXT UNIQUE NOT NULL,
@@ -431,6 +459,7 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
     'ALTER TABLE order_items ADD COLUMN preparing_at TEXT;',
     'ALTER TABLE order_items ADD COLUMN served_at TEXT;',
     'ALTER TABLE orders ADD COLUMN delivered_at TEXT;',
+    "ALTER TABLE ingredients ADD COLUMN preferred_vendor_id TEXT NOT NULL DEFAULT '';",
   ];
   for (const sql of migrations) {
     try {

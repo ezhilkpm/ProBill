@@ -184,6 +184,16 @@ export default function AdminPage() {
   const [gitStatus, setGitStatus] = useState<GitSyncStatus | null>(null);
   const [gitSyncLogs, setGitSyncLogs] = useState<string[]>([]);
   const [gitSyncBusy, setGitSyncBusy] = useState(false);
+  const [attendanceStatuses, setAttendanceStatuses] = useState<
+    Array<{
+      staffId: string;
+      staffName: string;
+      staffRole: StaffRole;
+      isPunchedIn: boolean;
+      activeShift: { punchInAt: string; markedByAdmin: boolean } | null;
+      monthDaysWorked: number;
+    }>
+  >([]);
 
   const [editingStaff, setEditingStaff] = useState<StaffUser | null>(null);
   const [editStaffPassword, setEditStaffPassword] = useState('');
@@ -239,7 +249,8 @@ export default function AdminPage() {
       api.getStaffAdvances().catch(() => null),
       api.getStaffAccountSummary().catch(() => null),
       api.getGitSyncStatus(false).catch(() => null),
-    ]).then(([bkRes, apkRes, prtRes, advRes, sumRes, gitRes]) => {
+      api.getAdminAttendance().catch(() => null),
+    ]).then(([bkRes, apkRes, prtRes, advRes, sumRes, gitRes, attRes]) => {
       if (bkRes) {
         setBackups(bkRes.backups);
         setBackupSettings(bkRes.settings);
@@ -258,6 +269,9 @@ export default function AdminPage() {
       }
       if (gitRes) {
         setGitStatus(gitRes.status);
+      }
+      if (attRes) {
+        setAttendanceStatuses(attRes.staffStatuses);
       }
     });
   }, [api, payStaffId, advStaffId, logStaffFilter, newIngId]);
@@ -2811,6 +2825,74 @@ export default function AdminPage() {
                 </div>
               </div>
             ))}
+          </div>
+
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <h2 style={{ margin: 0, fontSize: 18 }}>⏱️ Daily Staff Attendance &amp; Manual Punch In / Out</h2>
+            <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+              Staff must punch in before accessing POS/KDS/Biller. Admin can also manually punch in or out for staff who do not log in themselves.
+            </div>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <thead>
+                  <tr style={{ textAlign: 'left', borderBottom: '2px solid #eee' }}>
+                    <th style={{ padding: '8px 6px' }}>Staff Name &amp; Role</th>
+                    <th style={{ padding: '8px 6px' }}>Shift Status</th>
+                    <th style={{ padding: '8px 6px' }}>Days Worked (Month)</th>
+                    <th style={{ padding: '8px 6px' }}>Admin Manual Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {attendanceStatuses.map((st) => (
+                    <tr key={st.staffId} style={{ borderBottom: '1px solid #eee' }}>
+                      <td style={{ padding: '8px 6px', fontWeight: 700 }}>
+                        {st.staffName} <span style={{ color: 'var(--amz-muted)', fontWeight: 400 }}>({st.staffRole})</span>
+                      </td>
+                      <td style={{ padding: '8px 6px' }}>
+                        {st.isPunchedIn && st.activeShift ? (
+                          <span style={{ color: '#007600', fontWeight: 700 }}>
+                            🟢 Punched In ({new Date(st.activeShift.punchInAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })})
+                            {st.activeShift.markedByAdmin ? ' · By Admin' : ''}
+                          </span>
+                        ) : (
+                          <span style={{ color: '#64748b' }}>⚪ Not Punched In</span>
+                        )}
+                      </td>
+                      <td style={{ padding: '8px 6px', fontWeight: 700 }}>{st.monthDaysWorked} day(s)</td>
+                      <td style={{ padding: '8px 6px' }}>
+                        {st.isPunchedIn ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ fontSize: 12, padding: '4px 10px', color: '#b12704' }}
+                            onClick={async () => {
+                              await api.manualStaffPunch({ staffId: st.staffId, action: 'OUT', notes: 'Manual punch-out by Admin' });
+                              await loadAll();
+                              notify(`🔴 Punched out ${st.staffName}`);
+                            }}
+                          >
+                            🔴 Manual Punch Out
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            style={{ fontSize: 12, padding: '4px 10px' }}
+                            onClick={async () => {
+                              await api.manualStaffPunch({ staffId: st.staffId, action: 'IN', notes: 'Manual punch-in by Admin' });
+                              await loadAll();
+                              notify(`🟢 Punched in ${st.staffName}`);
+                            }}
+                          >
+                            🟢 Manual Punch In
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

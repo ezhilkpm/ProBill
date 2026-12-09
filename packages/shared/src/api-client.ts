@@ -25,10 +25,12 @@ import type {
   PrinterMode,
   PrinterProfile,
   PrintJobRecord,
+  PurchaseRecord,
   RestaurantOrder,
   StaffAccountSummary,
   StaffActivityLog,
   StaffAdvanceRecord,
+  StaffAttendanceRecord,
   StaffEfficiencyMetric,
   StaffPayrollRecord,
   StaffRole,
@@ -40,6 +42,7 @@ import type {
   TvMediaType,
   TvResolution,
   VendorRecord,
+  VendorRestockGroup,
   VendorTransaction,
   VendorTxType,
 } from './types.js';
@@ -423,8 +426,21 @@ export class RestaurantApiClient {
     );
   }
 
-  getStock(): Promise<{ ingredients: StockIngredient[]; movements: StockMovement[] }> {
-    return this.request<{ ingredients: StockIngredient[]; movements: StockMovement[] }>('/stock');
+  getStock(): Promise<{
+    ingredients: StockIngredient[];
+    movements: StockMovement[];
+    stockMinDays?: number;
+    stockMaxDays?: number;
+    vendorRestockGroups?: VendorRestockGroup[];
+  }> {
+    return this.request('/stock');
+  }
+
+  updateStockPlanDays(input: { stockMinDays: number; stockMaxDays: number }): Promise<{ stockMinDays: number; stockMaxDays: number }> {
+    return this.request('/stock/plan-days', {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
   }
 
   createStockIngredient(input: {
@@ -1135,6 +1151,93 @@ export class RestaurantApiClient {
   triggerGitSync(): Promise<{ ok: boolean; logs: string[] }> {
     return this.request<{ ok: boolean; logs: string[] }>('/admin/system/git-sync', {
       method: 'POST',
+    });
+  }
+
+  getMyAttendance(): Promise<{ activeShift: StaffAttendanceRecord | null; todayLogs: StaffAttendanceRecord[] }> {
+    return this.request('/pos/attendance/me');
+  }
+
+  punchIn(notes?: string): Promise<{ record: StaffAttendanceRecord }> {
+    return this.request('/pos/attendance/punch-in', {
+      method: 'POST',
+      body: JSON.stringify({ notes }),
+    });
+  }
+
+  punchOut(notes?: string): Promise<{ record: StaffAttendanceRecord }> {
+    return this.request('/pos/attendance/punch-out', {
+      method: 'POST',
+      body: JSON.stringify({ notes }),
+    });
+  }
+
+  getAdminAttendance(date?: string): Promise<{
+    date: string;
+    records: StaffAttendanceRecord[];
+    staffStatuses: Array<{
+      staffId: string;
+      staffName: string;
+      staffRole: StaffRole;
+      isPunchedIn: boolean;
+      activeShift: StaffAttendanceRecord | null;
+      monthDaysWorked: number;
+    }>;
+  }> {
+    const qs = date ? `?date=${encodeURIComponent(date)}` : '';
+    return this.request(`/admin/attendance${qs}`);
+  }
+
+  manualStaffPunch(input: {
+    staffId: string;
+    action: 'IN' | 'OUT';
+    notes?: string;
+  }): Promise<{ record: StaffAttendanceRecord }> {
+    return this.request('/admin/attendance/manual', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  getPurchases(params?: {
+    vendorId?: string;
+    paymentStatus?: string;
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<{ purchases: PurchaseRecord[] }> {
+    const q = new URLSearchParams();
+    if (params?.vendorId) q.set('vendorId', params.vendorId);
+    if (params?.paymentStatus) q.set('paymentStatus', params.paymentStatus);
+    if (params?.fromDate) q.set('fromDate', params.fromDate);
+    if (params?.toDate) q.set('toDate', params.toDate);
+    const qs = q.toString();
+    return this.request(`/stock/purchases${qs ? `?${qs}` : ''}`);
+  }
+
+  createPurchase(input: {
+    vendorId?: string;
+    vendorName?: string;
+    ingredientId?: string;
+    itemName?: string;
+    qty?: number;
+    unit?: string;
+    amountCents: number;
+    paymentStatus: 'PAID' | 'BORROW' | 'PARTIAL';
+    paidCents?: number;
+    paymentMode?: 'CASH' | 'UPI' | 'BANK';
+    purchaseDate?: string;
+    notes?: string;
+  }): Promise<{ purchase: PurchaseRecord }> {
+    return this.request('/stock/purchases', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  markPurchasePaid(id: string, paymentMode?: 'CASH' | 'UPI' | 'BANK'): Promise<{ purchase: PurchaseRecord }> {
+    return this.request(`/stock/purchases/${encodeURIComponent(id)}/mark-paid`, {
+      method: 'PATCH',
+      body: JSON.stringify({ paymentMode }),
     });
   }
 }

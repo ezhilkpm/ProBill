@@ -407,6 +407,58 @@ export interface StockIngredient {
   autoMinQty?: number;
   autoMaxQty?: number;
   recommendedRestockQty?: number;
+  preferredVendorId?: string;
+  preferredVendorName?: string;
+  preferredVendorPhone?: string;
+}
+
+export interface VendorRestockGroup {
+  vendorId: string;
+  vendorName: string;
+  vendorPhone: string;
+  items: Array<{
+    ingredientId: string;
+    name: string;
+    unit: string;
+    currentQty: number;
+    dailyUsageQty: number;
+    autoMinQty: number;
+    autoMaxQty: number;
+    recommendedRestockQty: number;
+    estimatedCostCents: number;
+  }>;
+  totalEstimatedCostCents: number;
+}
+
+export interface PurchaseRecord {
+  id: string;
+  vendorId: string | null;
+  vendorName: string;
+  ingredientId: string | null;
+  itemName: string;
+  qty: number;
+  unit: string;
+  amountCents: number;
+  paymentStatus: 'PAID' | 'BORROW' | 'PARTIAL';
+  paidCents: number;
+  balanceCents: number;
+  paymentMode: 'CASH' | 'UPI' | 'BANK';
+  purchaseDate: string;
+  notes: string;
+  createdAt: string;
+}
+
+export interface StaffAttendanceRecord {
+  id: string;
+  staffId: string;
+  staffName: string;
+  staffRole: StaffRole;
+  workDate: string;
+  punchInAt: string;
+  punchOutAt: string | null;
+  markedByAdmin: boolean;
+  notes: string;
+  createdAt: string;
 }
 
 export interface StockMovement {

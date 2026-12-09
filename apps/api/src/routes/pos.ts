@@ -17,6 +17,7 @@ import type {
   PaymentMethod,
   PrinterMode,
   RestaurantOrder,
+  StaffAttendanceRecord,
   StaffPerformanceSummary,
   StaffRole,
   TableStatus,
@@ -1659,6 +1660,117 @@ export function createPosRouter(db: DatabaseSync): Router {
       return;
     }
     res.json({ ok: true });
+  });
+
+  const hydrateAttendance = (r: {
+    id: string;
+    staff_id: string;
+    staff_name: string;
+    staff_role: StaffRole;
+    work_date: string;
+    punch_in_at: string;
+    punch_out_at: string | null;
+    marked_by_admin: number;
+    notes: string;
+    created_at: string;
+  }): StaffAttendanceRecord => ({
+    id: r.id,
+    staffId: r.staff_id,
+    staffName: r.staff_name,
+    staffRole: r.staff_role,
+    workDate: r.work_date,
+    punchInAt: r.punch_in_at,
+    punchOutAt: r.punch_out_at,
+    markedByAdmin: Boolean(r.marked_by_admin),
+    notes: r.notes || '',
+    createdAt: r.created_at,
+  });
+
+  router.get('/attendance/me', (req: AuthenticatedRequest, res) => {
+    const staffId = req.user!.sub;
+    const today = new Date().toISOString().slice(0, 10);
+    const activeRow = db
+      .prepare(
+        `SELECT a.*, s.name as staff_name, s.role as staff_role
+         FROM staff_attendance a
+         JOIN staff_users s ON s.id = a.staff_id
+         WHERE a.staff_id = ? AND a.punch_out_at IS NULL
+         ORDER BY a.punch_in_at DESC LIMIT 1`
+      )
+      .get(staffId) as Parameters<typeof hydrateAttendance>[0] | undefined;
+
+    const todayRows = db
+      .prepare(
+        `SELECT a.*, s.name as staff_name, s.role as staff_role
+         FROM staff_attendance a
+         JOIN staff_users s ON s.id = a.staff_id
+         WHERE a.staff_id = ? AND a.work_date = ?
+         ORDER BY a.punch_in_at DESC`
+      )
+      .all(staffId, today) as Array<Parameters<typeof hydrateAttendance>[0]>;
+
+    res.json({
+      activeShift: activeRow ? hydrateAttendance(activeRow) : null,
+      todayLogs: todayRows.map(hydrateAttendance),
+    });
+  });
+
+  router.post('/attendance/punch-in', (req: AuthenticatedRequest, res) => {
+    const staffId = req.user!.sub;
+    const existing = db
+      .prepare(
+        `SELECT a.*, s.name as staff_name, s.role as staff_role
+         FROM staff_attendance a
+         JOIN staff_users s ON s.id = a.staff_id
+         WHERE a.staff_id = ? AND a.punch_out_at IS NULL
+         ORDER BY a.punch_in_at DESC LIMIT 1`
+      )
+      .get(staffId) as Parameters<typeof hydrateAttendance>[0] | undefined;
+
+    if (existing) {
+      res.json({ record: hydrateAttendance(existing) });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const today = now.slice(0, 10);
+    const id = `att_${crypto.randomUUID().slice(0, 8)}`;
+    const notes = typeof (req.body as { notes?: string })?.notes === 'string' ? (req.body as { notes?: string }).notes!.trim() : '';
+
+    db.prepare(
+      `INSERT INTO staff_attendance (id, staff_id, work_date, punch_in_at, punch_out_at, marked_by_admin, notes, created_at)
+       VALUES (?, ?, ?, ?, NULL, 0, ?, ?)`
+    ).run(id, staffId, today, now, notes, now);
+
+    const row = db
+      .prepare(
+        `SELECT a.*, s.name as staff_name, s.role as staff_role
+         FROM staff_attendance a JOIN staff_users s ON s.id = a.staff_id WHERE a.id = ?`
+      )
+      .get(id) as Parameters<typeof hydrateAttendance>[0];
+    res.status(201).json({ record: hydrateAttendance(row) });
+  });
+
+  router.post('/attendance/punch-out', (req: AuthenticatedRequest, res) => {
+    const staffId = req.user!.sub;
+    const active = db
+      .prepare('SELECT id FROM staff_attendance WHERE staff_id = ? AND punch_out_at IS NULL ORDER BY punch_in_at DESC LIMIT 1')
+      .get(staffId) as { id: string } | undefined;
+
+    if (!active) {
+      res.status(400).json({ error: 'No active shift found to punch out' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    db.prepare('UPDATE staff_attendance SET punch_out_at = ? WHERE id = ?').run(now, active.id);
+    const row = db
+      .prepare(
+        `SELECT a.*, s.name as staff_name, s.role as staff_role
+         FROM staff_attendance a JOIN staff_users s ON s.id = a.staff_id WHERE a.id = ?`
+      )
+      .get(active.id) as Parameters<typeof hydrateAttendance>[0];
+    res.json({ record: hydrateAttendance(row) });
   });
 
   return router;

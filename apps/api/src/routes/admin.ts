@@ -12,6 +12,7 @@ import type {
   PaymentOption,
   StaffAccountSummary,
   StaffAdvanceRecord,
+  StaffAttendanceRecord,
   StaffPayrollRecord,
   StaffRole,
   StaffUser,
@@ -1588,6 +1589,181 @@ export function createAdminRouter(db: DatabaseSync): Router {
     });
 
     res.json({ summaries });
+  });
+
+  router.get('/attendance', (req, res) => {
+    const date =
+      typeof req.query.date === 'string' && req.query.date.trim()
+        ? req.query.date.trim()
+        : new Date().toISOString().slice(0, 10);
+    const monthPrefix = date.slice(0, 7);
+
+    const rows = db
+      .prepare(
+        `SELECT a.*, s.name as staff_name, s.role as staff_role
+         FROM staff_attendance a
+         JOIN staff_users s ON s.id = a.staff_id
+         WHERE a.work_date = ?
+         ORDER BY a.punch_in_at DESC`
+      )
+      .all(date) as Array<{
+      id: string;
+      staff_id: string;
+      staff_name: string;
+      staff_role: StaffRole;
+      work_date: string;
+      punch_in_at: string;
+      punch_out_at: string | null;
+      marked_by_admin: number;
+      notes: string;
+      created_at: string;
+    }>;
+
+    const records: StaffAttendanceRecord[] = rows.map((r) => ({
+      id: r.id,
+      staffId: r.staff_id,
+      staffName: r.staff_name,
+      staffRole: r.staff_role,
+      workDate: r.work_date,
+      punchInAt: r.punch_in_at,
+      punchOutAt: r.punch_out_at,
+      markedByAdmin: Boolean(r.marked_by_admin),
+      notes: r.notes || '',
+      createdAt: r.created_at,
+    }));
+
+    const allStaff = db
+      .prepare('SELECT id, name, role FROM staff_users WHERE is_active = 1 ORDER BY name ASC')
+      .all() as Array<{ id: string; name: string; role: StaffRole }>;
+
+    const openShifts = db
+      .prepare(
+        `SELECT a.*, s.name as staff_name, s.role as staff_role
+         FROM staff_attendance a
+         JOIN staff_users s ON s.id = a.staff_id
+         WHERE a.punch_out_at IS NULL`
+      )
+      .all() as typeof rows;
+    const openMap = new Map(openShifts.map((r) => [r.staff_id, r]));
+
+    const monthDaysRows = db
+      .prepare(
+        `SELECT staff_id, COUNT(DISTINCT work_date) as days_cnt
+         FROM staff_attendance
+         WHERE substr(work_date, 1, 7) = ?
+         GROUP BY staff_id`
+      )
+      .all(monthPrefix) as Array<{ staff_id: string; days_cnt: number }>;
+    const daysMap = new Map(monthDaysRows.map((r) => [r.staff_id, Number(r.days_cnt || 0)]));
+
+    const staffStatuses = allStaff.map((s) => {
+      const active = openMap.get(s.id);
+      return {
+        staffId: s.id,
+        staffName: s.name,
+        staffRole: s.role,
+        isPunchedIn: Boolean(active),
+        activeShift: active
+          ? {
+              id: active.id,
+              staffId: active.staff_id,
+              staffName: active.staff_name,
+              staffRole: active.staff_role,
+              workDate: active.work_date,
+              punchInAt: active.punch_in_at,
+              punchOutAt: active.punch_out_at,
+              markedByAdmin: Boolean(active.marked_by_admin),
+              notes: active.notes || '',
+              createdAt: active.created_at,
+            }
+          : null,
+        monthDaysWorked: daysMap.get(s.id) || 0,
+      };
+    });
+
+    res.json({ date, records, staffStatuses });
+  });
+
+  router.post('/attendance/manual', (req, res) => {
+    const body = req.body as { staffId?: string; action?: 'IN' | 'OUT'; notes?: string };
+    if (!body.staffId || (body.action !== 'IN' && body.action !== 'OUT')) {
+      res.status(400).json({ error: 'staffId and action (IN or OUT) are required' });
+      return;
+    }
+    const staff = db
+      .prepare('SELECT id, name, role FROM staff_users WHERE id = ?')
+      .get(body.staffId) as { id: string; name: string; role: StaffRole } | undefined;
+    if (!staff) {
+      res.status(404).json({ error: 'Staff user not found' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const today = now.slice(0, 10);
+    const notes = (body.notes || 'Marked by Admin').trim();
+
+    if (body.action === 'IN') {
+      const existing = db
+        .prepare('SELECT id FROM staff_attendance WHERE staff_id = ? AND punch_out_at IS NULL LIMIT 1')
+        .get(staff.id) as { id: string } | undefined;
+      const id = existing?.id || `att_${crypto.randomUUID().slice(0, 8)}`;
+      if (!existing) {
+        db.prepare(
+          `INSERT INTO staff_attendance (id, staff_id, work_date, punch_in_at, punch_out_at, marked_by_admin, notes, created_at)
+           VALUES (?, ?, ?, ?, NULL, 1, ?, ?)`
+        ).run(id, staff.id, today, now, notes, now);
+      }
+      const row = db
+        .prepare(
+          `SELECT a.*, s.name as staff_name, s.role as staff_role
+           FROM staff_attendance a JOIN staff_users s ON s.id = a.staff_id WHERE a.id = ?`
+        )
+        .get(id) as Record<string, unknown>;
+      res.status(201).json({
+        record: {
+          id: String(row.id),
+          staffId: String(row.staff_id),
+          staffName: String(row.staff_name),
+          staffRole: row.staff_role as StaffRole,
+          workDate: String(row.work_date),
+          punchInAt: String(row.punch_in_at),
+          punchOutAt: row.punch_out_at ? String(row.punch_out_at) : null,
+          markedByAdmin: Boolean(row.marked_by_admin),
+          notes: String(row.notes || ''),
+          createdAt: String(row.created_at),
+        } satisfies StaffAttendanceRecord,
+      });
+      return;
+    }
+
+    const active = db
+      .prepare('SELECT id FROM staff_attendance WHERE staff_id = ? AND punch_out_at IS NULL ORDER BY punch_in_at DESC LIMIT 1')
+      .get(staff.id) as { id: string } | undefined;
+    if (!active) {
+      res.status(400).json({ error: `${staff.name} is not currently punched in` });
+      return;
+    }
+    db.prepare('UPDATE staff_attendance SET punch_out_at = ?, marked_by_admin = 1 WHERE id = ?').run(now, active.id);
+    const row = db
+      .prepare(
+        `SELECT a.*, s.name as staff_name, s.role as staff_role
+         FROM staff_attendance a JOIN staff_users s ON s.id = a.staff_id WHERE a.id = ?`
+      )
+      .get(active.id) as Record<string, unknown>;
+    res.json({
+      record: {
+        id: String(row.id),
+        staffId: String(row.staff_id),
+        staffName: String(row.staff_name),
+        staffRole: row.staff_role as StaffRole,
+        workDate: String(row.work_date),
+        punchInAt: String(row.punch_in_at),
+        punchOutAt: row.punch_out_at ? String(row.punch_out_at) : null,
+        markedByAdmin: Boolean(row.marked_by_admin),
+        notes: String(row.notes || ''),
+        createdAt: String(row.created_at),
+      } satisfies StaffAttendanceRecord,
+    });
   });
 
   router.post('/menu/bulk', (req, res) => {
