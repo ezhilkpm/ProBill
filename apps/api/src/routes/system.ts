@@ -1435,6 +1435,26 @@ export function createSystemRouter(db: DatabaseSync): Router {
       } catch {
         // ignore if unchanged
       }
+      execFileSync('git', ['fetch', 'origin', 'main'], { cwd: root, encoding: 'utf8', timeout: 15000 });
+      const incomingFiles = execFileSync('git', ['diff', '--name-only', 'HEAD..origin/main'], {
+        cwd: root,
+        encoding: 'utf8',
+        timeout: 8000,
+      })
+        .split(/\r?\n/)
+        .map((f) => f.trim())
+        .filter(Boolean);
+      const dbFiles = incomingFiles.filter((f) => /\.(db|sqlite|sqlite3|db-wal|db-shm)$/i.test(f));
+      if (dbFiles.length > 0) {
+        res.status(409).json({
+          ok: false,
+          logs: [
+            ...logLines,
+            `BLOCKED: Incoming Git update contains database file(s): ${dbFiles.join(', ')}. Live DB was NOT touched.`,
+          ],
+        });
+        return;
+      }
       const pullOut = execFileSync('git', ['pull', 'origin', 'main'], {
         cwd: root,
         encoding: 'utf8',

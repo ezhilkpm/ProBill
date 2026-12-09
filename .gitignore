@@ -4,6 +4,12 @@ dist/
 .expo/
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+backups/
+.sim-data/
 .env
 .env.local
 apps/mobile/android/

@@ -16,9 +16,14 @@ if [ -f "$DATA_DIR/restaurant-billing.db" ]; then
   echo "[BistroPOS Update] Saved safety copy: $BACKUP_DIR/pre-update_${STAMP}.db"
 fi
 
-echo "[BistroPOS Update] 2. Pulling latest code from Git (origin/main)..."
+echo "[BistroPOS Update] 2. Checking Git for accidental DB files & pulling latest code (origin/main)..."
 cd "$APP_DIR"
 git checkout -- package-lock.json 2>/dev/null || true
+git fetch origin main
+if git diff --name-only HEAD..origin/main | grep -qiE '\.(db|sqlite|sqlite3|db-wal|db-shm)$'; then
+  echo "[BistroPOS Update] ERROR: Blocked update because incoming Git commit contains a database file!"
+  exit 1
+fi
 git pull origin main
 sed -i 's/\r$//' scripts/setup-ubuntu-systemd.sh scripts/update-ubuntu.sh
 
