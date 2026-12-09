@@ -293,6 +293,9 @@ export function createPosRouter(db: DatabaseSync): Router {
          ORDER BY t.table_number ASC`
       )
       .all() as (Omit<DiningTable, 'isActive'> & { isActive: number })[];
+    rows.sort((a, b) =>
+      a.tableNumber.localeCompare(b.tableNumber, undefined, { numeric: true, sensitivity: 'base' })
+    );
     res.json({
       tables: rows.map((t) => ({ ...t, isActive: Boolean(t.isActive) })),
     });
