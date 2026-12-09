@@ -32,6 +32,12 @@ export default function StockPage() {
   const { api } = usePosStore();
   const [tab, setTab] = useState<StockTab>('stock');
   const [printMode, setPrintMode] = useState<'stock' | 'restock' | 'purchases'>('stock');
+  const [printVendorId, setPrintVendorId] = useState<string | null>(null);
+  const [restaurantInfo, setRestaurantInfo] = useState<{ name: string; address: string; phone: string }>({
+    name: 'Classic Restaurant',
+    address: '',
+    phone: '',
+  });
   const [ingredients, setIngredients] = useState<StockIngredient[]>([]);
   const [movements, setMovements] = useState<StockMovement[]>([]);
   const [stockMinDays, setStockMinDays] = useState('1');
@@ -83,7 +89,7 @@ export default function StockPage() {
   const [addIngQty, setAddIngQty] = useState('100');
 
   const loadAll = useCallback(async () => {
-    const [sRes, mRes, rRes, pRes, vRes, purRes] = await Promise.all([
+    const [sRes, mRes, rRes, pRes, vRes, purRes, cfgRes] = await Promise.all([
       api.getStock(),
       api.getMenu({ includeUnavailable: true }),
       api.getMenuRecipes(),
@@ -97,7 +103,15 @@ export default function StockPage() {
           toDate: filterTo || undefined,
         })
         .catch(() => ({ purchases: [] as PurchaseRecord[] })),
+      api.getConfig().catch(() => null),
     ]);
+    if (cfgRes?.billSettings) {
+      setRestaurantInfo({
+        name: cfgRes.billSettings.restaurantName || 'Restaurant',
+        address: cfgRes.billSettings.addressLine || '',
+        phone: cfgRes.billSettings.phone || '',
+      });
+    }
     setIngredients(sRes.ingredients);
     setMovements(sRes.movements);
     if (sRes.stockMinDays) setStockMinDays(String(sRes.stockMinDays));
@@ -140,11 +154,94 @@ export default function StockPage() {
   const lowStockItems = ingredients.filter((i) => i.isLowStock);
   const restockHistory = movements.filter((m) => m.movementType === 'RESTOCK');
 
-  const triggerPrint = (mode: 'stock' | 'restock' | 'purchases') => {
+  const triggerPrint = (mode: 'stock' | 'restock' | 'purchases', vendorId: string | null = null) => {
     setPrintMode(mode);
+    setPrintVendorId(vendorId);
     setTimeout(() => {
       if (typeof window !== 'undefined') window.print();
     }, 80);
+  };
+
+  const buildWhatsAppOrderText = (groups: VendorRestockGroup[]) => {
+    const dateStr = new Date().toLocaleDateString('en-IN');
+    const lines: string[] = [`*${restaurantInfo.name} — Daily Purchase Order (${dateStr})*`, ''];
+    for (const vg of groups) {
+      lines.push(`*${vg.vendorName}:*`);
+      for (const it of vg.items) {
+        lines.push(`• ${it.name}: ${it.recommendedRestockQty} ${it.unit}`);
+      }
+      lines.push('');
+    }
+    return lines.join('\n').trim();
+  };
+
+  const sharePurchaseOrderWhatsApp = (groups: VendorRestockGroup[]) => {
+    const text = buildWhatsAppOrderText(groups);
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+    if (typeof window !== 'undefined') {
+      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+    }
+    notify('💬 Copied & opened WhatsApp Purchase Order!');
+  };
+
+  const downloadPurchaseOrderImage = (groups: VendorRestockGroup[], label = 'All-Vendors') => {
+    if (typeof document === 'undefined') return;
+    const totalLines = groups.reduce((s, g) => s + 2 + g.items.length, 0);
+    const width = 900;
+    const lineHeight = 32;
+    const height = Math.max(320, 160 + totalLines * lineHeight);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.fillStyle = '#131921';
+    ctx.fillRect(0, 0, width, 92);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 26px sans-serif';
+    ctx.fillText(`${restaurantInfo.name} — Purchase Order`, 28, 42);
+    ctx.font = '15px sans-serif';
+    ctx.fillStyle = '#febd69';
+    ctx.fillText(
+      `Generated: ${new Date().toLocaleString('en-IN')}${restaurantInfo.phone ? `  |  Ph: ${restaurantInfo.phone}` : ''}`,
+      28,
+      72
+    );
+
+    let y = 132;
+    for (const vg of groups) {
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillRect(24, y - 24, width - 48, 34);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 19px sans-serif';
+      ctx.fillText(`${vg.vendorName}${vg.vendorPhone ? ` (${vg.vendorPhone})` : ''}`, 36, y);
+      y += 34;
+
+      ctx.font = '16px sans-serif';
+      for (const it of vg.items) {
+        ctx.fillStyle = '#1e293b';
+        ctx.fillText(`•  ${it.name}`, 46, y);
+        ctx.font = 'bold 16px sans-serif';
+        ctx.fillStyle = '#b12704';
+        ctx.fillText(`${it.recommendedRestockQty} ${it.unit}`, width - 220, y);
+        ctx.font = '16px sans-serif';
+        y += lineHeight;
+      }
+      y += 14;
+    }
+
+    const url = canvas.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${restaurantInfo.name.replace(/\s+/g, '-')}-Purchase-Order-${label}-${new Date().toISOString().slice(0, 10)}.png`;
+    a.click();
+    notify('🖼️ Downloaded Purchase Order PNG image (ready for WhatsApp)!');
   };
 
   const exportPurchasesCsv = () => {
@@ -179,11 +276,16 @@ export default function StockPage() {
         <div style={{ textAlign: 'center', borderBottom: '2px solid #000', paddingBottom: 8, marginBottom: 14 }}>
           <h1 style={{ margin: 0, fontSize: 20 }}>
             {printMode === 'stock'
-              ? 'BistroPOS — Available Stock Sheet'
+              ? `${restaurantInfo.name} — Available Stock Sheet`
               : printMode === 'purchases'
-                ? 'BistroPOS — Purchase History (Vendor, Paid & Borrow)'
-                : 'BistroPOS — Market & Vendor-Wise Restock List'}
+                ? `${restaurantInfo.name} — Purchase History (Vendor, Paid & Borrow)`
+                : `${restaurantInfo.name} — Vendor-Wise Purchase Order`}
           </h1>
+          {(restaurantInfo.address || restaurantInfo.phone) && (
+            <div style={{ fontSize: 12 }}>
+              {[restaurantInfo.address, restaurantInfo.phone ? `Ph: ${restaurantInfo.phone}` : ''].filter(Boolean).join(' · ')}
+            </div>
+          )}
           <div style={{ fontSize: 12 }}>Generated: {new Date().toLocaleString('en-IN')}</div>
         </div>
 
@@ -252,81 +354,58 @@ export default function StockPage() {
             </table>
           </>
         ) : (
-          <>
-            <h2 style={{ fontSize: 15, margin: '10px 0 6px' }}>
-              Items to Restock / Buy ({lowStockItems.length} Items)
-            </h2>
-            {lowStockItems.length === 0 ? (
+          (() => {
+            const targetGroups = printVendorId
+              ? vendorRestockGroups.filter((g) => g.vendorId === printVendorId)
+              : vendorRestockGroups;
+            return targetGroups.length === 0 ? (
               <div style={{ marginBottom: 14 }}>All ingredients are sufficiently stocked.</div>
             ) : (
-              <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: 16 }}>
-                <thead>
-                  <tr style={{ borderBottom: '1px solid #000', textAlign: 'left' }}>
-                    <th style={{ padding: 5 }}>Item to Buy</th>
-                    <th style={{ padding: 5 }}>Current</th>
-                    <th style={{ padding: 5 }}>Daily Usage</th>
-                    <th style={{ padding: 5 }}>Min → Max</th>
-                    <th style={{ padding: 5 }}>Restock Qty Needed</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {lowStockItems.map((ing) => {
-                    const suggested =
-                      ing.recommendedRestockQty && ing.recommendedRestockQty > 0
-                        ? ing.recommendedRestockQty
-                        : Math.max(ing.minStockQty * 2 - ing.currentQty, ing.minStockQty);
-                    return (
-                      <tr key={ing.id} style={{ borderBottom: '1px solid #ddd' }}>
-                        <td style={{ padding: 5, fontWeight: 700 }}>{ing.name}</td>
-                        <td style={{ padding: 5 }}>{ing.currentQty} {ing.unit}</td>
-                        <td style={{ padding: 5 }}>{ing.dailyUsageQty ?? 0} {ing.unit}/day</td>
-                        <td style={{ padding: 5 }}>{ing.autoMinQty ?? ing.minStockQty} → {ing.autoMaxQty ?? ing.minStockQty * 10} {ing.unit}</td>
-                        <td style={{ padding: 5, fontWeight: 700 }}>{suggested} {ing.unit}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-
-            <h2 style={{ fontSize: 15, margin: '10px 0 6px' }}>Vendor-Wise Restock Order Summary</h2>
-            {vendorRestockGroups.map((vg) => (
-              <div key={vg.vendorId} style={{ marginBottom: 12, border: '1px solid #ccc', padding: 8 }}>
-                <strong>
-                  {vg.vendorName} {vg.vendorPhone ? `(${vg.vendorPhone})` : ''}
-                </strong>
-                <ul style={{ margin: '4px 0', paddingLeft: 18 }}>
-                  {vg.items.map((it) => (
-                    <li key={it.ingredientId}>
-                      {it.name}: Order <strong>{it.recommendedRestockQty} {it.unit}</strong> (Current: {it.currentQty} {it.unit} · Target {stockMaxDays}d: {it.autoMaxQty} {it.unit})
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-
-            <h2 style={{ fontSize: 15, margin: '10px 0 6px' }}>Recent Restock Log</h2>
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid #000', textAlign: 'left' }}>
-                  <th style={{ padding: 5 }}>Date</th>
-                  <th style={{ padding: 5 }}>Ingredient</th>
-                  <th style={{ padding: 5 }}>Qty Added</th>
-                  <th style={{ padding: 5 }}>Notes</th>
-                </tr>
-              </thead>
-              <tbody>
-                {restockHistory.slice(0, 20).map((m) => (
-                  <tr key={m.id} style={{ borderBottom: '1px solid #ddd' }}>
-                    <td style={{ padding: 5 }}>{new Date(m.createdAt).toLocaleString('en-IN')}</td>
-                    <td style={{ padding: 5 }}>{m.ingredientName}</td>
-                    <td style={{ padding: 5, fontWeight: 700 }}>+{m.qtyDelta} {m.unit}</td>
-                    <td style={{ padding: 5 }}>{m.notes}</td>
-                  </tr>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                {targetGroups.map((vg) => (
+                  <div
+                    key={vg.vendorId}
+                    style={{
+                      border: '1px solid #000',
+                      borderRadius: 6,
+                      padding: 10,
+                      breakInside: 'avoid',
+                    }}
+                  >
+                    <div style={{ fontSize: 15, fontWeight: 800, borderBottom: '1px solid #000', paddingBottom: 4, marginBottom: 8 }}>
+                      {vg.vendorName} {vg.vendorPhone ? `· Ph: ${vg.vendorPhone}` : ''}
+                    </div>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                      <thead>
+                        <tr style={{ borderBottom: '1px solid #999', textAlign: 'left' }}>
+                          <th style={{ padding: 4 }}>Item</th>
+                          <th style={{ padding: 4 }}>Order Qty</th>
+                          <th style={{ padding: 4 }}>Current Stock</th>
+                          <th style={{ padding: 4 }}>Target ({stockMaxDays}d)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {vg.items.map((it) => (
+                          <tr key={it.ingredientId} style={{ borderBottom: '1px solid #eee' }}>
+                            <td style={{ padding: 4, fontWeight: 700 }}>{it.name}</td>
+                            <td style={{ padding: 4, fontWeight: 800 }}>
+                              {it.recommendedRestockQty} {it.unit}
+                            </td>
+                            <td style={{ padding: 4 }}>
+                              {it.currentQty} {it.unit}
+                            </td>
+                            <td style={{ padding: 4 }}>
+                              {it.autoMaxQty} {it.unit}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 ))}
-              </tbody>
-            </table>
-          </>
+              </div>
+            );
+          })()
         )}
       </div>
 
@@ -402,21 +481,42 @@ export default function StockPage() {
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                   <div>
-                    <strong style={{ fontSize: 15 }}>🚚 Vendor-Wise Restock Order Details ({vendorRestockGroups.length} Vendor Group(s))</strong>
+                    <strong style={{ fontSize: 15 }}>🚚 Vendor-Wise Purchase Order ({vendorRestockGroups.length} Vendor Group(s))</strong>
                     <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
-                      Materials grouped by the vendor who previously supplied them, calculated for {stockMaxDays} day(s) max stock.
+                      Separated by vendor ({restaurantInfo.name}) for {stockMaxDays} day(s) max stock — print/PDF, download PNG, or share on WhatsApp.
                     </div>
                   </div>
-                  <button type="button" onClick={() => triggerPrint('restock')} className="btn btn-secondary" style={{ fontSize: 12 }}>
-                    🖨️ Print Vendor-Wise Restock
-                  </button>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button type="button" onClick={() => triggerPrint('restock', null)} className="btn btn-secondary" style={{ fontSize: 12 }}>
+                      🖨️ Print / PDF All
+                    </button>
+                    <button type="button" onClick={() => downloadPurchaseOrderImage(vendorRestockGroups, 'All')} className="btn btn-secondary" style={{ fontSize: 12 }}>
+                      🖼️ Save PNG Image
+                    </button>
+                    <button type="button" onClick={() => sharePurchaseOrderWhatsApp(vendorRestockGroups)} className="btn btn-primary" style={{ fontSize: 12 }}>
+                      💬 Share WhatsApp
+                    </button>
+                  </div>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 10 }}>
                   {vendorRestockGroups.map((vg) => (
                     <div key={vg.vendorId} style={{ border: '1px solid var(--amz-border)', borderRadius: 8, padding: 10, background: '#fafafa', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <strong>{vg.vendorName}</strong>
-                        <span style={{ fontSize: 12, color: 'var(--amz-muted)' }}>{vg.vendorPhone || 'No phone'}</span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                        <div>
+                          <strong>{vg.vendorName}</strong>
+                          <div style={{ fontSize: 11, color: 'var(--amz-muted)' }}>{vg.vendorPhone || 'No phone'}</div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          <button type="button" className="btn btn-secondary" style={{ fontSize: 11, padding: '3px 7px' }} onClick={() => triggerPrint('restock', vg.vendorId)}>
+                            🖨️ PDF
+                          </button>
+                          <button type="button" className="btn btn-secondary" style={{ fontSize: 11, padding: '3px 7px' }} onClick={() => downloadPurchaseOrderImage([vg], vg.vendorName.replace(/\s+/g, '-'))}>
+                            🖼️ PNG
+                          </button>
+                          <button type="button" className="btn btn-secondary" style={{ fontSize: 11, padding: '3px 7px' }} onClick={() => sharePurchaseOrderWhatsApp([vg])}>
+                            💬 WA
+                          </button>
+                        </div>
                       </div>
                       {vg.items.map((it) => (
                         <div key={it.ingredientId} style={{ fontSize: 12, display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #eee', paddingTop: 4 }}>
