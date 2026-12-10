@@ -21,6 +21,8 @@ export default function PosTerminalPage() {
   const [seatModalTable, setSeatModalTable] = useState<DiningTable | null>(null);
   const [seatGuestCount, setSeatGuestCount] = useState<number>(2);
   const [seatCustomerName, setSeatCustomerName] = useState<string>('');
+  const [groupMode, setGroupMode] = useState<boolean>(false);
+  const [groupExtraSeats, setGroupExtraSeats] = useState<Record<string, number>>({});
   const [takeawayOrders, setTakeawayOrders] = useState<RestaurantOrder[]>([]);
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
@@ -45,10 +47,18 @@ export default function PosTerminalPage() {
       const map: Record<string, RestaurantOrder> = {};
       const listMap: Record<string, RestaurantOrder[]> = {};
       for (const o of oRes.orders) {
-        if (o.tableId && o.status !== 'PAID' && o.status !== 'CANCELLED') {
-          if (!listMap[o.tableId]) listMap[o.tableId] = [];
-          listMap[o.tableId].push(o);
-          if (!map[o.tableId]) map[o.tableId] = o;
+        if (o.status !== 'PAID' && o.status !== 'CANCELLED') {
+          const tableIds =
+            o.seatAllocations && o.seatAllocations.length > 0
+              ? Array.from(new Set(o.seatAllocations.map((a) => a.tableId)))
+              : o.tableId
+              ? [o.tableId]
+              : [];
+          for (const tid of tableIds) {
+            if (!listMap[tid]) listMap[tid] = [];
+            listMap[tid].push(o);
+            if (!map[tid]) map[tid] = o;
+          }
         }
       }
       setTableOrders(map);
@@ -130,26 +140,45 @@ export default function PosTerminalPage() {
     }
   }, [activeOrder, loadMenu]);
 
+  const getSeatsUsedOnTable = (tableId: string, orders: RestaurantOrder[]) =>
+    orders.reduce((sum, o) => {
+      if (o.seatAllocations && o.seatAllocations.length > 0) {
+        return sum + (o.seatAllocations.find((a) => a.tableId === tableId)?.seats || 0);
+      }
+      return sum + (o.guestCount || 0);
+    }, 0);
+
   const openTable = async (table: DiningTable) => {
     setStatusMsg(null);
     setErrorMsg(null);
     const existing = tableOrdersList[table.id] || [];
-    const usedSeats = existing.reduce((sum, o) => sum + (o.guestCount || 0), 0);
+    const usedSeats = getSeatsUsedOnTable(table.id, existing);
     const freeSeats = Math.max(1, table.capacity - usedSeats);
     setSeatGuestCount(Math.min(2, freeSeats));
     setSeatCustomerName(`Customer ${existing.length + 1}`);
+    setGroupMode(false);
+    setGroupExtraSeats({});
     setSeatModalTable(table);
   };
 
   const seatAndOpenOrder = async (table: DiningTable, guestCount: number, customerName: string) => {
     setStatusMsg(null);
     setErrorMsg(null);
+    const extraAllocations = Object.entries(groupExtraSeats)
+      .filter(([tid, seats]) => tid !== table.id && seats > 0)
+      .map(([tid, seats]) => ({ tableId: tid, seats }));
+    const seatAllocations =
+      groupMode && extraAllocations.length > 0
+        ? [{ tableId: table.id, seats: guestCount }, ...extraAllocations]
+        : undefined;
+
     const { order } = await api.createOrder({
       tableId: table.id,
       orderType: 'DINE_IN',
       guestCount,
       customerName: customerName.trim() || undefined,
       newSeatGroup: true,
+      seatAllocations,
     });
     setSeatModalTable(null);
     setActiveOrder(order);
@@ -299,7 +328,7 @@ export default function PosTerminalPage() {
           {tables.map((t) => {
             const ord = tableOrders[t.id] || null;
             const ordersOnTable = tableOrdersList[t.id] || [];
-            const usedSeats = ordersOnTable.reduce((sum, o) => sum + (o.guestCount || 0), 0);
+            const usedSeats = getSeatsUsedOnTable(t.id, ordersOnTable);
             const freeSeats = Math.max(0, t.capacity - usedSeats);
             const totalTableCents = ordersOnTable.reduce((sum, o) => sum + o.totalCents, 0);
             const stage = getTableQueueDisplay(t.status, ord);
@@ -432,9 +461,22 @@ export default function PosTerminalPage() {
 
         {seatModalTable && (() => {
           const existing = tableOrdersList[seatModalTable.id] || [];
-          const usedSeats = existing.reduce((sum, o) => sum + (o.guestCount || 0), 0);
+          const usedSeats = getSeatsUsedOnTable(seatModalTable.id, existing);
           const freeSeats = Math.max(0, seatModalTable.capacity - usedSeats);
           const seatOptions = Array.from({ length: Math.max(1, seatModalTable.capacity) }, (_, i) => i + 1);
+          const extraTables = tables.filter((t) => {
+            if (t.id === seatModalTable.id) return false;
+            const tUsed = getSeatsUsedOnTable(t.id, tableOrdersList[t.id] || []);
+            return t.capacity - tUsed > 0;
+          });
+          const extraSelectedSeats = Object.entries(groupExtraSeats).reduce(
+            (sum, [tid, s]) => (tid !== seatModalTable.id && s > 0 ? sum + s : sum),
+            0
+          );
+          const extraSelectedTablesCount = Object.entries(groupExtraSeats).filter(
+            ([tid, s]) => tid !== seatModalTable.id && s > 0
+          ).length;
+          const totalGroupGuests = seatGuestCount + (groupMode ? extraSelectedSeats : 0);
 
           return (
             <div
@@ -525,15 +567,67 @@ export default function PosTerminalPage() {
                       className="input"
                       value={seatCustomerName}
                       onChange={(e) => setSeatCustomerName(e.target.value)}
-                      placeholder={`Customer ${existing.length + 1}`}
+                      placeholder={groupMode && extraSelectedTablesCount > 0 ? 'e.g. Family Group (10 Guests)' : `Customer ${existing.length + 1}`}
                     />
                   </label>
+
+                  <div style={{ borderTop: '1px dashed #d1d5db', paddingTop: 8 }}>
+                    <button
+                      type="button"
+                      className={`btn ${groupMode ? 'btn-primary' : 'btn-secondary'}`}
+                      style={{ fontSize: 12, width: '100%' }}
+                      onClick={() => {
+                        setGroupMode((v) => !v);
+                        if (groupMode) setGroupExtraSeats({});
+                      }}
+                    >
+                      {groupMode ? '🔗 Multi-Table Group Mode ON (1 Combined Bill)' : '🔗 Need More Tables? Combine Multiple Tables into 1 Bill'}
+                    </button>
+
+                    {groupMode && (
+                      <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 180, overflowY: 'auto', padding: 8, background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                        <div style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>
+                          Add Seats from Other Tables (Total: {totalGroupGuests} Guests across {1 + extraSelectedTablesCount} Table(s) → 1 Bill)
+                        </div>
+                        {extraTables.length === 0 ? (
+                          <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>No other tables have free seats right now.</div>
+                        ) : (
+                          extraTables.map((et) => {
+                            const etUsed = getSeatsUsedOnTable(et.id, tableOrdersList[et.id] || []);
+                            const etFree = Math.max(0, et.capacity - etUsed);
+                            const picked = groupExtraSeats[et.id] || 0;
+                            return (
+                              <div key={et.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                                <span style={{ fontWeight: 700 }}>
+                                  {et.tableNumber} ({etFree} Free)
+                                </span>
+                                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                                  {[0, ...Array.from({ length: etFree }, (_, i) => i + 1)].map((cnt) => (
+                                    <button
+                                      key={cnt}
+                                      type="button"
+                                      onClick={() => setGroupExtraSeats((prev) => ({ ...prev, [et.id]: cnt }))}
+                                      className={`btn ${picked === cnt ? 'btn-primary' : 'btn-secondary'}`}
+                                      style={{ padding: '2px 8px', fontSize: 11, minWidth: 28 }}
+                                    >
+                                      {cnt === 0 ? '0' : cnt === etFree ? `${cnt} (Full)` : cnt}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                  </div>
+
                   <button
                     type="button"
                     className="btn btn-primary"
                     onClick={() => void seatAndOpenOrder(seatModalTable, seatGuestCount, seatCustomerName)}
                   >
-                    ✅ Seat {seatGuestCount} Guest(s) &amp; Open Menu
+                    ✅ Seat {totalGroupGuests} Guest(s){groupMode && extraSelectedTablesCount > 0 ? ` (${1 + extraSelectedTablesCount} Tables, 1 Bill)` : ''} &amp; Open Menu
                   </button>
                 </div>
               </div>
@@ -555,7 +649,9 @@ export default function PosTerminalPage() {
             ← Back to Tables
           </button>
           <div style={{ fontSize: 14, fontWeight: 700 }}>
-            {activeOrder.tableNumber
+            {activeOrder.seatAllocations && activeOrder.seatAllocations.length > 1
+              ? `Tables ${activeOrder.seatAllocations.map((a) => `${a.tableNumber}(${a.seats})`).join(' + ')}`
+              : activeOrder.tableNumber
               ? `Table ${activeOrder.tableNumber}`
               : `Takeaway ${activeOrder.tokenNumber || ''}`}{' '}
             · {activeOrder.billNumber} · Status: <span style={{ color: '#007185' }}>{activeOrder.status}</span>

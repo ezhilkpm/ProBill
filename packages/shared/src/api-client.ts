@@ -593,6 +593,7 @@ export class RestaurantApiClient {
     guestCount?: number;
     customerName?: string;
     newSeatGroup?: boolean;
+    seatAllocations?: Array<{ tableId: string; seats: number }>;
   }): Promise<{ order: RestaurantOrder }> {
     return this.request<{ order: RestaurantOrder }>('/orders', {
       method: 'POST',

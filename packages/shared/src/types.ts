@@ -295,6 +295,12 @@ export interface Payment {
   createdAt: string;
 }
 
+export interface SeatAllocation {
+  tableId: string;
+  tableNumber: string;
+  seats: number;
+}
+
 export interface RestaurantOrder {
   id: string;
   billNumber: string;
@@ -312,6 +318,7 @@ export interface RestaurantOrder {
   totalCents: number;
   customerName: string | null;
   guestCount?: number;
+  seatAllocations?: SeatAllocation[];
   customerPhone: string | null;
   customerGstin: string | null;
   cancelReason: string | null;

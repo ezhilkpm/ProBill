@@ -17,6 +17,7 @@ import type {
   PaymentMethod,
   PrinterMode,
   RestaurantOrder,
+  SeatAllocation,
   StaffAttendanceRecord,
   StaffPerformanceSummary,
   StaffRole,
@@ -56,6 +57,43 @@ interface OrderRow {
   delivered_at: string | null;
   upi_alert_at?: string | null;
   guest_count?: number;
+  seat_allocations?: string | null;
+}
+
+function parseSeatAllocations(raw?: string | null): SeatAllocation[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function getOrderTableIds(tableId: string | null, seatAllocationsRaw?: string | null): string[] {
+  const ids = new Set<string>();
+  if (tableId) ids.add(tableId);
+  for (const alloc of parseSeatAllocations(seatAllocationsRaw)) {
+    if (alloc.tableId) ids.add(alloc.tableId);
+  }
+  return Array.from(ids);
+}
+
+function refreshTableStatuses(db: DatabaseSync, tableIds: string[]) {
+  if (tableIds.length === 0) return;
+  const activeOrders = db
+    .prepare("SELECT table_id, seat_allocations FROM orders WHERE status NOT IN ('PAID', 'CANCELLED')")
+    .all() as Array<{ table_id: string | null; seat_allocations?: string | null }>;
+  const occupiedSet = new Set<string>();
+  for (const o of activeOrders) {
+    for (const tid of getOrderTableIds(o.table_id, o.seat_allocations)) {
+      occupiedSet.add(tid);
+    }
+  }
+  const updateStmt = db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?');
+  for (const tid of new Set(tableIds)) {
+    updateStmt.run((occupiedSet.has(tid) ? 'OCCUPIED' : 'AVAILABLE') satisfies TableStatus, tid);
+  }
 }
 
 function hydrateOrder(db: DatabaseSync, orderId: string): RestaurantOrder | null {
@@ -147,6 +185,7 @@ function hydrateOrder(db: DatabaseSync, orderId: string): RestaurantOrder | null
     totalCents: row.total_cents,
     customerName: row.customer_name || null,
     guestCount: Number(row.guest_count || 0),
+    seatAllocations: parseSeatAllocations(row.seat_allocations),
     customerPhone: row.customer_phone || null,
     customerGstin: row.customer_gstin || null,
     cancelReason: row.cancel_reason || null,
@@ -458,37 +497,70 @@ export function createPosRouter(db: DatabaseSync): Router {
   });
 
   router.post('/orders', (req: AuthenticatedRequest, res) => {
-    const { tableId, orderType, guestCount, customerName, newSeatGroup } = req.body as {
+    const { tableId, orderType, guestCount, customerName, newSeatGroup, seatAllocations } = req.body as {
       tableId?: string | null;
       orderType?: OrderType;
       guestCount?: number;
       customerName?: string;
       newSeatGroup?: boolean;
+      seatAllocations?: Array<{ tableId: string; seats: number }>;
     };
-    const type: OrderType = orderType || (tableId ? 'DINE_IN' : 'TAKEAWAY');
+    const normalizedAllocations: SeatAllocation[] = [];
+    if (Array.isArray(seatAllocations)) {
+      for (const item of seatAllocations) {
+        const seats = Math.max(0, Math.round(Number(item?.seats || 0)));
+        if (!item?.tableId || seats <= 0) continue;
+        const tbl = db.prepare('SELECT id, table_number FROM dining_tables WHERE id = ?').get(item.tableId) as
+          | { id: string; table_number: string }
+          | undefined;
+        if (tbl) {
+          normalizedAllocations.push({ tableId: tbl.id, tableNumber: tbl.table_number, seats });
+        }
+      }
+    }
 
-    if (type === 'DINE_IN' && !tableId) {
-      res.status(400).json({ error: 'tableId is required for DINE_IN orders' });
+    const primaryTableId = normalizedAllocations[0]?.tableId || tableId || null;
+    const type: OrderType = orderType || (primaryTableId ? 'DINE_IN' : 'TAKEAWAY');
+
+    if (type === 'DINE_IN' && !primaryTableId) {
+      res.status(400).json({ error: 'tableId or seatAllocations is required for DINE_IN orders' });
       return;
     }
 
     let resolvedCustomerName = (customerName || '').trim();
-    const resolvedGuestCount = Math.max(0, Math.round(Number(guestCount || 0)));
+    const resolvedGuestCount =
+      normalizedAllocations.length > 0
+        ? normalizedAllocations.reduce((sum, a) => sum + a.seats, 0)
+        : Math.max(0, Math.round(Number(guestCount || 0)));
 
-    if (tableId) {
+    if (primaryTableId) {
       const existingActiveRows = db
-        .prepare("SELECT id FROM orders WHERE table_id = ? AND status NOT IN ('PAID', 'CANCELLED') ORDER BY created_at ASC")
-        .all(tableId) as Array<{ id: string }>;
-      if (existingActiveRows.length > 0 && !newSeatGroup && resolvedGuestCount <= 0) {
-        res.status(200).json({ order: hydrateOrder(db, existingActiveRows[0].id) });
+        .prepare("SELECT id, table_id, seat_allocations FROM orders WHERE status NOT IN ('PAID', 'CANCELLED') ORDER BY created_at ASC")
+        .all() as Array<{ id: string; table_id: string | null; seat_allocations?: string | null }>;
+      const matchingTableOrders = existingActiveRows.filter((o) =>
+        getOrderTableIds(o.table_id, o.seat_allocations).includes(primaryTableId)
+      );
+
+      if (matchingTableOrders.length > 0 && !newSeatGroup && resolvedGuestCount <= 0 && normalizedAllocations.length === 0) {
+        res.status(200).json({ order: hydrateOrder(db, matchingTableOrders[0].id) });
         return;
       }
       if (!resolvedCustomerName) {
-        const custNum = existingActiveRows.length + 1;
-        resolvedCustomerName =
-          resolvedGuestCount > 0 ? `Customer ${custNum} (${resolvedGuestCount} Seats)` : `Customer ${custNum}`;
+        if (normalizedAllocations.length > 1) {
+          const summary = normalizedAllocations.map((a) => `${a.tableNumber}×${a.seats}`).join(' + ');
+          resolvedCustomerName = `Group (${resolvedGuestCount} Seats: ${summary})`;
+        } else {
+          const custNum = matchingTableOrders.length + 1;
+          resolvedCustomerName =
+            resolvedGuestCount > 0 ? `Customer ${custNum} (${resolvedGuestCount} Seats)` : `Customer ${custNum}`;
+        }
       }
-      db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run('OCCUPIED' satisfies TableStatus, tableId);
+      const tablesToOccupy =
+        normalizedAllocations.length > 0 ? normalizedAllocations.map((a) => a.tableId) : [primaryTableId];
+      const occupyStmt = db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?');
+      for (const tid of new Set(tablesToOccupy)) {
+        occupyStmt.run('OCCUPIED' satisfies TableStatus, tid);
+      }
     }
 
     const id = `ord_${crypto.randomUUID()}`;
@@ -508,9 +580,20 @@ export function createPosRouter(db: DatabaseSync): Router {
     const now = new Date().toISOString();
 
     db.prepare(
-      `INSERT INTO orders (id, bill_number, token_number, table_id, order_type, status, customer_name, guest_count, staff_id, created_at)
-       VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?)`
-    ).run(id, billNumber, tokenNumber, tableId || null, type, resolvedCustomerName, resolvedGuestCount, req.user?.sub || null, now);
+      `INSERT INTO orders (id, bill_number, token_number, table_id, order_type, status, customer_name, guest_count, seat_allocations, staff_id, created_at)
+       VALUES (?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?)`
+    ).run(
+      id,
+      billNumber,
+      tokenNumber,
+      primaryTableId,
+      type,
+      resolvedCustomerName,
+      resolvedGuestCount,
+      normalizedAllocations.length > 0 ? JSON.stringify(normalizedAllocations) : null,
+      req.user?.sub || null,
+      now
+    );
 
     res.status(201).json({ order: hydrateOrder(db, id) });
   });
@@ -892,8 +975,8 @@ export function createPosRouter(db: DatabaseSync): Router {
       return;
     }
 
-    const order = db.prepare('SELECT id, table_id, status FROM orders WHERE id = ?').get(orderId) as
-      | { id: string; table_id: string | null; status: BillStatus }
+    const order = db.prepare('SELECT id, table_id, seat_allocations, status FROM orders WHERE id = ?').get(orderId) as
+      | { id: string; table_id: string | null; seat_allocations?: string | null; status: BillStatus }
       | undefined;
     if (!order || order.status === 'PAID' || order.status === 'CANCELLED') {
       res.status(400).json({ error: 'Active order not found' });
@@ -908,16 +991,12 @@ export function createPosRouter(db: DatabaseSync): Router {
       return;
     }
 
-    db.prepare('UPDATE orders SET table_id = ?, order_type = ? WHERE id = ?').run(targetTableId, 'DINE_IN', orderId);
-    if (order.table_id) {
-      const rem = db
-        .prepare("SELECT COUNT(*) as cnt FROM orders WHERE table_id = ? AND status NOT IN ('PAID', 'CANCELLED')")
-        .get(order.table_id) as { cnt: number };
-      db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run(
-        (rem.cnt === 0 ? 'AVAILABLE' : 'OCCUPIED') satisfies TableStatus,
-        order.table_id
-      );
-    }
+    db.prepare('UPDATE orders SET table_id = ?, seat_allocations = NULL, order_type = ? WHERE id = ?').run(
+      targetTableId,
+      'DINE_IN',
+      orderId
+    );
+    refreshTableStatuses(db, getOrderTableIds(order.table_id, order.seat_allocations));
     const nextTableStatus: TableStatus = order.status === 'BILLED' ? 'BILLED' : 'OCCUPIED';
     db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run(nextTableStatus, targetTableId);
 
@@ -927,8 +1006,8 @@ export function createPosRouter(db: DatabaseSync): Router {
   router.post('/orders/:id/cancel', (req, res) => {
     const orderId = String(req.params.id);
     const { reason } = req.body as { reason?: string };
-    const order = db.prepare('SELECT id, table_id, status FROM orders WHERE id = ?').get(orderId) as
-      | { id: string; table_id: string | null; status: BillStatus }
+    const order = db.prepare('SELECT id, table_id, seat_allocations, status FROM orders WHERE id = ?').get(orderId) as
+      | { id: string; table_id: string | null; seat_allocations?: string | null; status: BillStatus }
       | undefined;
     if (!order || order.status === 'PAID') {
       res.status(400).json({ error: 'Cannot cancel a paid or missing order' });
@@ -940,15 +1019,7 @@ export function createPosRouter(db: DatabaseSync): Router {
       (reason || 'Cancelled by staff').trim(),
       orderId
     );
-    if (order.table_id) {
-      const rem = db
-        .prepare("SELECT COUNT(*) as cnt FROM orders WHERE table_id = ? AND status NOT IN ('PAID', 'CANCELLED')")
-        .get(order.table_id) as { cnt: number };
-      db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run(
-        (rem.cnt === 0 ? 'AVAILABLE' : 'OCCUPIED') satisfies TableStatus,
-        order.table_id
-      );
-    }
+    refreshTableStatuses(db, getOrderTableIds(order.table_id, order.seat_allocations));
     res.json({ order: hydrateOrder(db, orderId) });
   });
 
@@ -995,7 +1066,7 @@ export function createPosRouter(db: DatabaseSync): Router {
     }
 
     const existing = db
-      .prepare('SELECT id, order_type, status, idempotency_key, table_id, total_cents FROM orders WHERE id = ?')
+      .prepare('SELECT id, order_type, status, idempotency_key, table_id, seat_allocations, total_cents FROM orders WHERE id = ?')
       .get(orderId) as
       | {
           id: string;
@@ -1003,6 +1074,7 @@ export function createPosRouter(db: DatabaseSync): Router {
           status: BillStatus;
           idempotency_key: string | null;
           table_id: string | null;
+          seat_allocations?: string | null;
           total_cents: number;
         }
       | undefined;
@@ -1066,15 +1138,7 @@ export function createPosRouter(db: DatabaseSync): Router {
         }
       }
 
-      if (existing.table_id) {
-        const rem = db
-          .prepare("SELECT COUNT(*) as cnt FROM orders WHERE table_id = ? AND status NOT IN ('PAID', 'CANCELLED')")
-          .get(existing.table_id) as { cnt: number };
-        db.prepare('UPDATE dining_tables SET status = ? WHERE id = ?').run(
-          (rem.cnt === 0 ? 'AVAILABLE' : 'OCCUPIED') satisfies TableStatus,
-          existing.table_id
-        );
-      }
+      refreshTableStatuses(db, getOrderTableIds(existing.table_id, existing.seat_allocations));
 
       // Auto-deduct mapped recipe ingredients from stock on sale
       const soldIngs = db

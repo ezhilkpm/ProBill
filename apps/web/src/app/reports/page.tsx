@@ -28,6 +28,49 @@ function downloadCsv(filename: string, rows: Array<Array<unknown>>) {
   URL.revokeObjectURL(url);
 }
 
+function escapeHtml(v: unknown): string {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function printSectionTable(
+  title: string,
+  subtitle: string,
+  headers: string[],
+  rows: Array<Array<unknown>>
+) {
+  const win = window.open('', '_blank', 'width=1024,height=760');
+  if (!win) {
+    window.print();
+    return;
+  }
+  const headHtml = headers.map((h) => `<th>${escapeHtml(h)}</th>`).join('');
+  const bodyHtml = rows
+    .map(
+      (r) =>
+        `<tr>${r.map((cell) => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`
+    )
+    .join('');
+  win.document.write(`<!doctype html><html><head><title>${escapeHtml(title)}</title>
+  <style>
+    body{font-family:Arial,sans-serif;padding:20px;color:#111}
+    h1{margin:0 0 4px;font-size:18px}
+    .sub{color:#555;font-size:12px;margin-bottom:14px}
+    table{width:100%;border-collapse:collapse;font-size:11px}
+    th,td{border:1px solid #d1d5db;padding:5px 7px;text-align:left;vertical-align:top}
+    th{background:#f3f4f6;font-weight:700}
+    @media print{body{padding:0}}
+  </style></head><body>
+  <h1>${escapeHtml(title)}</h1>
+  <div class="sub">${escapeHtml(subtitle)} · Printed ${new Date().toLocaleString('en-IN')}</div>
+  <table><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table>
+  <script>window.onload=function(){setTimeout(function(){window.print();},200);};</script>
+  </body></html>`);
+  win.document.close();
+}
+
 const EXPENSE_CATEGORIES = [
   'Groceries & Vegetables',
   'Meat & Seafood',
@@ -47,6 +90,19 @@ export default function ReportsPage() {
   const [report, setReport] = useState<DailyReport | null>(null);
   const [auditBills, setAuditBills] = useState<RestaurantOrder[]>([]);
   const [error, setError] = useState('');
+
+  // Section collapse/expand toggles
+  const [showSpendSection, setShowSpendSection] = useState(true);
+  const [showDaySummarySection, setShowDaySummarySection] = useState(true);
+  const [showAuditRegisterSection, setShowAuditRegisterSection] = useState(true);
+
+  // Dedicated Audit Register date filter & pagination
+  const [auditRange, setAuditRange] = useState<'today' | '7d' | '30d' | 'custom'>('today');
+  const [auditFromDate, setAuditFromDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [auditToDate, setAuditToDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [auditRegisterBills, setAuditRegisterBills] = useState<RestaurantOrder[]>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditShowLimit, setAuditShowLimit] = useState(100);
 
   // New daily expense form state
   const [expTitle, setExpTitle] = useState('');
@@ -249,6 +305,27 @@ export default function ReportsPage() {
   useEffect(() => {
     void loadReport();
   }, [loadReport]);
+
+  const loadAuditRegister = useCallback(async () => {
+    setAuditLoading(true);
+    try {
+      const params =
+        auditRange === 'custom'
+          ? { range: 'custom', from: auditFromDate, to: auditToDate }
+          : { range: auditRange };
+      const bills = await fetchAuditBills(params, auditFromDate, auditToDate);
+      setAuditRegisterBills(bills);
+      setAuditShowLimit(100);
+    } catch {
+      // ignore fallback error; main error banner handles API failures
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [auditRange, auditFromDate, auditToDate, fetchAuditBills]);
+
+  useEffect(() => {
+    void loadAuditRegister();
+  }, [loadAuditRegister]);
 
   const handleAddExpense = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -693,7 +770,66 @@ export default function ReportsPage() {
               {/* Daily Spend Logger + Expense Ledger */}
               <BulkAndOcrPanel mode="EXPENSES" onUploaded={loadReport} />
               <div className="card">
-                <h2 style={{ marginTop: 0, fontSize: 18 }}>🧾 Daily Spend &amp; Expense Entry</h2>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: showSpendSection ? 12 : 0 }}>
+                  <h2 style={{ margin: 0, fontSize: 18 }}>🧾 Daily Spend &amp; Expense Entry ({expenses.length})</h2>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: 12, padding: '5px 10px' }}
+                      onClick={() => {
+                        const rows: Array<Array<unknown>> = [
+                          ['Date', 'Title', 'Category', 'Mode', 'By', 'Amount (INR)', 'Notes'],
+                          ...expenses.map((exp) => [
+                            exp.expenseDate,
+                            exp.title,
+                            exp.category,
+                            exp.paymentMethod,
+                            exp.createdBy,
+                            (exp.amountCents / 100).toFixed(2),
+                            exp.notes || '',
+                          ]),
+                        ];
+                        downloadCsv(`Daily-Spend-Expenses_${report.fromDate}_to_${report.toDate}.csv`, rows);
+                      }}
+                    >
+                      📥 Export CSV
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: 12, padding: '5px 10px' }}
+                      onClick={() =>
+                        printSectionTable(
+                          'Daily Spend & Expense Entry',
+                          `${report.rangeLabel} (${report.fromDate} to ${report.toDate})`,
+                          ['Date', 'Title', 'Category', 'Mode', 'By', 'Amount', 'Notes'],
+                          expenses.map((exp) => [
+                            exp.expenseDate,
+                            exp.title,
+                            exp.category,
+                            exp.paymentMethod,
+                            exp.createdBy,
+                            formatCurrency(exp.amountCents),
+                            exp.notes || '',
+                          ])
+                        )
+                      }
+                    >
+                      🖨️ Print
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: 12, padding: '5px 10px' }}
+                      onClick={() => setShowSpendSection((v) => !v)}
+                    >
+                      {showSpendSection ? '➖ Minimize' : '➕ Expand'}
+                    </button>
+                  </div>
+                </div>
+                {showSpendSection && (
+                  <>
                 <form
                   onSubmit={(e) => void handleAddExpense(e)}
                   style={{
@@ -823,12 +959,69 @@ export default function ReportsPage() {
                     </table>
                   </div>
                 )}
+                  </>
+                )}
               </div>
 
               {/* Day-by-Day Income & Spend Trend */}
               <div className="card">
-                <h2 style={{ marginTop: 0, fontSize: 18 }}>📅 Day-by-Day Income vs Spend Summary</h2>
-                {dailyTrend.length === 0 ? (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: showDaySummarySection ? 12 : 0 }}>
+                  <h2 style={{ margin: 0, fontSize: 18 }}>📅 Day-by-Day Income vs Spend Summary ({dailyTrend.length} days)</h2>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: 12, padding: '5px 10px' }}
+                      onClick={() => {
+                        const rows: Array<Array<unknown>> = [
+                          ['Date', 'Bills', 'Dishes', 'Income (INR)', 'Spend (INR)', 'Net (INR)'],
+                          ...dailyTrend.map((d) => [
+                            d.date,
+                            d.billsCount,
+                            d.dishesCount,
+                            (d.incomeCents / 100).toFixed(2),
+                            (d.spendCents / 100).toFixed(2),
+                            (d.netCents / 100).toFixed(2),
+                          ]),
+                        ];
+                        downloadCsv(`Day-by-Day-Income-vs-Spend_${report.fromDate}_to_${report.toDate}.csv`, rows);
+                      }}
+                    >
+                      📥 Export CSV
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: 12, padding: '5px 10px' }}
+                      onClick={() =>
+                        printSectionTable(
+                          'Day-by-Day Income vs Spend Summary',
+                          `${report.rangeLabel} (${report.fromDate} to ${report.toDate})`,
+                          ['Date', 'Bills', 'Dishes', 'Income', 'Spend', 'Net'],
+                          dailyTrend.map((d) => [
+                            d.date,
+                            d.billsCount,
+                            d.dishesCount,
+                            formatCurrency(d.incomeCents),
+                            formatCurrency(d.spendCents),
+                            formatCurrency(d.netCents),
+                          ])
+                        )
+                      }
+                    >
+                      🖨️ Print
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: 12, padding: '5px 10px' }}
+                      onClick={() => setShowDaySummarySection((v) => !v)}
+                    >
+                      {showDaySummarySection ? '➖ Minimize' : '➕ Expand'}
+                    </button>
+                  </div>
+                </div>
+                {showDaySummarySection && (dailyTrend.length === 0 ? (
                   <div style={{ color: 'var(--amz-muted)', fontSize: 13 }}>No daily activity recorded in this range.</div>
                 ) : (
                   <div style={{ overflowX: 'auto' }}>
@@ -870,98 +1063,248 @@ export default function ReportsPage() {
                       </tbody>
                     </table>
                   </div>
-                )}
+                ))}
               </div>
 
               {/* Full Bill-by-Bill Auditor Register with Menu Items */}
               <div className="card">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
-                  <h2 style={{ margin: 0, fontSize: 18 }}>
-                    📚 Full Bill-by-Bill Audit Register ({auditBills.length} bills)
-                  </h2>
-                  <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
-                    Includes menu items, GST, discounts, payment references &amp; cancelled bills for auditors
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: showAuditRegisterSection ? 10 : 0 }}>
+                  <div>
+                    <h2 style={{ margin: 0, fontSize: 18 }}>
+                      📚 Full Bill-by-Bill Audit Register ({auditRegisterBills.length} bills)
+                    </h2>
+                    <div style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                      Includes menu items, GST, discounts, payment references &amp; cancelled bills for auditors
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: 12, padding: '5px 10px' }}
+                      onClick={() => {
+                        const rows: Array<Array<unknown>> = [
+                          ['Bill No', 'Date & Time', 'Type', 'Table/Token', 'Customer', 'Staff', 'Menu Items', 'Subtotal (INR)', 'GST (INR)', 'Discount (INR)', 'Total (INR)', 'Status', 'Payments'],
+                          ...auditRegisterBills.map((bill) => [
+                            bill.billNumber,
+                            new Date(bill.paidAt || bill.createdAt).toLocaleString('en-IN'),
+                            bill.orderType,
+                            bill.tableNumber || bill.tokenNumber || '',
+                            bill.customerName || '',
+                            bill.staffName || 'Counter',
+                            (bill.items ?? []).map((i) => `${i.quantity}x ${i.itemName}`).join(' | '),
+                            (bill.subtotalCents / 100).toFixed(2),
+                            (bill.taxCents / 100).toFixed(2),
+                            (bill.discountCents / 100).toFixed(2),
+                            (bill.totalCents / 100).toFixed(2),
+                            bill.status,
+                            (bill.payments ?? []).map((p) => `${p.method}:${(p.amountCents / 100).toFixed(2)}`).join(' + '),
+                          ]),
+                        ];
+                        downloadCsv(`Audit-Register_${auditRange}_${auditRegisterBills.length}bills.csv`, rows);
+                      }}
+                    >
+                      📥 Export CSV
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: 12, padding: '5px 10px' }}
+                      onClick={() =>
+                        printSectionTable(
+                          `Full Bill-by-Bill Audit Register (${auditRegisterBills.length} bills)`,
+                          auditRange === 'custom' ? `${auditFromDate} to ${auditToDate}` : `Range: ${auditRange}`,
+                          ['Bill No', 'Time', 'Type / Staff', 'Menu Items', 'Subtotal', 'GST', 'Disc', 'Total', 'Status / Pay'],
+                          auditRegisterBills.map((bill) => [
+                            bill.billNumber,
+                            new Date(bill.paidAt || bill.createdAt).toLocaleString('en-IN'),
+                            `${bill.orderType}${bill.tableNumber ? ` (${bill.tableNumber})` : ''} · ${bill.staffName || 'Counter'}`,
+                            (bill.items ?? []).map((i) => `${i.quantity}× ${i.itemName}`).join(', '),
+                            formatCurrency(bill.subtotalCents),
+                            formatCurrency(bill.taxCents),
+                            formatCurrency(bill.discountCents),
+                            formatCurrency(bill.totalCents),
+                            `${bill.status} ${(bill.payments ?? []).map((p) => `${p.method}:${formatCurrency(p.amountCents)}`).join(' + ')}`,
+                          ])
+                        )
+                      }
+                    >
+                      🖨️ Print
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ fontSize: 12, padding: '5px 10px' }}
+                      onClick={() => setShowAuditRegisterSection((v) => !v)}
+                    >
+                      {showAuditRegisterSection ? '➖ Minimize' : '➕ Expand'}
+                    </button>
                   </div>
                 </div>
-                {auditBills.length === 0 ? (
-                  <div style={{ color: 'var(--amz-muted)', fontSize: 13 }}>
-                    No settled or cancelled bills found in this date range.
-                  </div>
-                ) : (
-                  <div style={{ overflowX: 'auto' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-                      <thead>
-                        <tr style={{ textAlign: 'left', borderBottom: '1px solid #e5e7eb' }}>
-                          <th style={{ padding: '6px 4px' }}>Bill / Time</th>
-                          <th style={{ padding: '6px 4px' }}>Type / Staff</th>
-                          <th style={{ padding: '6px 4px' }}>Menu Items</th>
-                          <th style={{ padding: '6px 4px', textAlign: 'right' }}>Subtotal</th>
-                          <th style={{ padding: '6px 4px', textAlign: 'right' }}>GST</th>
-                          <th style={{ padding: '6px 4px', textAlign: 'right' }}>Disc.</th>
-                          <th style={{ padding: '6px 4px', textAlign: 'right' }}>Total</th>
-                          <th style={{ padding: '6px 4px' }}>Payment / Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {auditBills.map((bill) => (
-                          <tr key={bill.id} style={{ borderBottom: '1px solid #f3f4f6', verticalAlign: 'top' }}>
-                            <td style={{ padding: '6px 4px', whiteSpace: 'nowrap' }}>
-                              <div style={{ fontWeight: 700 }}>{bill.billNumber}</div>
-                              <div style={{ fontSize: 11, color: 'var(--amz-muted)' }}>
-                                {new Date(bill.paidAt || bill.createdAt).toLocaleString('en-IN')}
-                              </div>
-                            </td>
-                            <td style={{ padding: '6px 4px' }}>
-                              <div>
-                                {bill.orderType}
-                                {bill.tableNumber ? ` (${bill.tableNumber})` : bill.tokenNumber ? ` (${bill.tokenNumber})` : ''}
-                              </div>
-                              <div style={{ fontSize: 11, color: 'var(--amz-muted)' }}>
-                                {bill.staffName || 'Counter'}
-                              </div>
-                            </td>
-                            <td style={{ padding: '6px 4px', minWidth: 220 }}>
-                              {(bill.items ?? []).map((i) => (
-                                <div key={i.id}>
-                                  {i.quantity}× {i.itemName} ({formatCurrency(i.unitPriceCents * i.quantity)})
-                                </div>
+
+                {showAuditRegisterSection && (
+                  <>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 12, padding: '8px 10px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: '#334155' }}>Filter Bills:</span>
+                      {(
+                        [
+                          ['today', '1 Day'],
+                          ['7d', '7 Days'],
+                          ['30d', '1 Month'],
+                          ['custom', 'Custom Date'],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setAuditRange(key)}
+                          className={`btn ${auditRange === key ? 'btn-primary' : 'btn-secondary'}`}
+                          style={{ fontSize: 12, padding: '4px 10px' }}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                      {auditRange === 'custom' && (
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginLeft: 4 }}>
+                          <input
+                            type="date"
+                            className="input"
+                            style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}
+                            value={auditFromDate}
+                            onChange={(e) => setAuditFromDate(e.target.value)}
+                          />
+                          <span style={{ fontSize: 12 }}>to</span>
+                          <input
+                            type="date"
+                            className="input"
+                            style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}
+                            value={auditToDate}
+                            onChange={(e) => setAuditToDate(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void loadAuditRegister()}
+                            className="btn btn-primary"
+                            style={{ fontSize: 12, padding: '4px 10px' }}
+                          >
+                            Apply
+                          </button>
+                        </div>
+                      )}
+                      {auditLoading && (
+                        <span style={{ fontSize: 12, color: '#0369a1', fontWeight: 600, marginLeft: 'auto' }}>
+                          Loading bills...
+                        </span>
+                      )}
+                    </div>
+
+                    {auditRegisterBills.length === 0 ? (
+                      <div style={{ color: 'var(--amz-muted)', fontSize: 13 }}>
+                        No settled or cancelled bills found in this date range.
+                      </div>
+                    ) : (
+                      <>
+                        <div style={{ overflowX: 'auto' }}>
+                          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                            <thead>
+                              <tr style={{ textAlign: 'left', borderBottom: '1px solid #e5e7eb' }}>
+                                <th style={{ padding: '6px 4px' }}>Bill / Time</th>
+                                <th style={{ padding: '6px 4px' }}>Type / Staff</th>
+                                <th style={{ padding: '6px 4px' }}>Menu Items</th>
+                                <th style={{ padding: '6px 4px', textAlign: 'right' }}>Subtotal</th>
+                                <th style={{ padding: '6px 4px', textAlign: 'right' }}>GST</th>
+                                <th style={{ padding: '6px 4px', textAlign: 'right' }}>Disc.</th>
+                                <th style={{ padding: '6px 4px', textAlign: 'right' }}>Total</th>
+                                <th style={{ padding: '6px 4px' }}>Payment / Status</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {auditRegisterBills.slice(0, auditShowLimit).map((bill) => (
+                                <tr key={bill.id} style={{ borderBottom: '1px solid #f3f4f6', verticalAlign: 'top' }}>
+                                  <td style={{ padding: '6px 4px', whiteSpace: 'nowrap' }}>
+                                    <div style={{ fontWeight: 700 }}>{bill.billNumber}</div>
+                                    <div style={{ fontSize: 11, color: 'var(--amz-muted)' }}>
+                                      {new Date(bill.paidAt || bill.createdAt).toLocaleString('en-IN')}
+                                    </div>
+                                  </td>
+                                  <td style={{ padding: '6px 4px' }}>
+                                    <div>
+                                      {bill.orderType}
+                                      {bill.tableNumber ? ` (${bill.tableNumber})` : bill.tokenNumber ? ` (${bill.tokenNumber})` : ''}
+                                      {bill.customerName ? ` · ${bill.customerName}` : ''}
+                                    </div>
+                                    <div style={{ fontSize: 11, color: 'var(--amz-muted)' }}>
+                                      {bill.staffName || 'Counter'}
+                                    </div>
+                                  </td>
+                                  <td style={{ padding: '6px 4px', minWidth: 220 }}>
+                                    {(bill.items ?? []).map((i) => (
+                                      <div key={i.id}>
+                                        {i.quantity}× {i.itemName} ({formatCurrency(i.unitPriceCents * i.quantity)})
+                                      </div>
+                                    ))}
+                                  </td>
+                                  <td style={{ padding: '6px 4px', textAlign: 'right' }}>
+                                    {formatCurrency(bill.subtotalCents)}
+                                  </td>
+                                  <td style={{ padding: '6px 4px', textAlign: 'right' }}>
+                                    {formatCurrency(bill.taxCents)}
+                                  </td>
+                                  <td style={{ padding: '6px 4px', textAlign: 'right' }}>
+                                    {bill.discountCents > 0 ? `-${formatCurrency(bill.discountCents)}` : '₹0.00'}
+                                  </td>
+                                  <td style={{ padding: '6px 4px', textAlign: 'right', fontWeight: 700 }}>
+                                    {formatCurrency(bill.totalCents)}
+                                  </td>
+                                  <td style={{ padding: '6px 4px' }}>
+                                    <span
+                                      style={{
+                                        fontWeight: 700,
+                                        color: bill.status === 'PAID' ? '#047857' : '#b91c1c',
+                                      }}
+                                    >
+                                      {bill.status}
+                                    </span>
+                                    {(bill.payments ?? []).map((p) => (
+                                      <div key={p.id} style={{ fontSize: 11, color: 'var(--amz-muted)' }}>
+                                        {p.method}: {formatCurrency(p.amountCents)}
+                                      </div>
+                                    ))}
+                                    {bill.cancelReason ? (
+                                      <div style={{ fontSize: 11, color: '#b91c1c' }}>{bill.cancelReason}</div>
+                                    ) : null}
+                                  </td>
+                                </tr>
                               ))}
-                            </td>
-                            <td style={{ padding: '6px 4px', textAlign: 'right' }}>
-                              {formatCurrency(bill.subtotalCents)}
-                            </td>
-                            <td style={{ padding: '6px 4px', textAlign: 'right' }}>
-                              {formatCurrency(bill.taxCents)}
-                            </td>
-                            <td style={{ padding: '6px 4px', textAlign: 'right' }}>
-                              {bill.discountCents > 0 ? `-${formatCurrency(bill.discountCents)}` : '₹0.00'}
-                            </td>
-                            <td style={{ padding: '6px 4px', textAlign: 'right', fontWeight: 700 }}>
-                              {formatCurrency(bill.totalCents)}
-                            </td>
-                            <td style={{ padding: '6px 4px' }}>
-                              <span
-                                style={{
-                                  fontWeight: 700,
-                                  color: bill.status === 'PAID' ? '#047857' : '#b91c1c',
-                                }}
-                              >
-                                {bill.status}
-                              </span>
-                              {(bill.payments ?? []).map((p) => (
-                                <div key={p.id} style={{ fontSize: 11, color: 'var(--amz-muted)' }}>
-                                  {p.method}: {formatCurrency(p.amountCents)}
-                                </div>
-                              ))}
-                              {bill.cancelReason ? (
-                                <div style={{ fontSize: 11, color: '#b91c1c' }}>{bill.cancelReason}</div>
-                              ) : null}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                            </tbody>
+                          </table>
+                        </div>
+                        {auditRegisterBills.length > auditShowLimit && (
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: 12, color: 'var(--amz-muted)' }}>
+                              Showing {auditShowLimit} of {auditRegisterBills.length} bills
+                            </span>
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              style={{ fontSize: 12, padding: '4px 12px' }}
+                              onClick={() => setAuditShowLimit((n) => n + 200)}
+                            >
+                              Load +200 More
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              style={{ fontSize: 12, padding: '4px 12px' }}
+                              onClick={() => setAuditShowLimit(auditRegisterBills.length)}
+                            >
+                              Show All ({auditRegisterBills.length})
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </>
                 )}
               </div>
             </>

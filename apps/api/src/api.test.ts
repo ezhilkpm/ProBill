@@ -379,5 +379,50 @@ describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
     });
     const { tables: tablesAfter } = await client.getTables();
     assert.equal(tablesAfter.find((t) => t.id === sharedTable.id)?.status, 'AVAILABLE');
+
+    // Group dining: 10 customers across 2 full tables (4+4) + 2 seats on 3rd table -> 1 single bill,
+    // while another 2-seat customer takes the remaining 2 seats on the 3rd table (separate bill).
+    const avail3 = tablesAfter.filter((t) => t.status === 'AVAILABLE').slice(0, 3);
+    assert.equal(avail3.length, 3);
+    const { order: grpOrder } = await client.createOrder({
+      tableId: avail3[0].id,
+      orderType: 'DINE_IN',
+      newSeatGroup: true,
+      seatAllocations: [
+        { tableId: avail3[0].id, seats: 4 },
+        { tableId: avail3[1].id, seats: 4 },
+        { tableId: avail3[2].id, seats: 2 },
+      ],
+    });
+    assert.equal(grpOrder.guestCount, 10);
+    assert.equal(grpOrder.seatAllocations?.length, 3);
+    const { order: grpWithItem } = await client.addOrderItem(grpOrder.id, { menuItemId: 'mi_1', quantity: 2 });
+
+    const { order: sideOrder } = await client.createOrder({
+      tableId: avail3[2].id,
+      orderType: 'DINE_IN',
+      guestCount: 2,
+      newSeatGroup: true,
+    });
+    const { order: sideWithItem } = await client.addOrderItem(sideOrder.id, { menuItemId: 'mi_1', quantity: 1 });
+
+    // Settle group bill: tables 0 & 1 become AVAILABLE, table 2 stays OCCUPIED for sideOrder
+    await client.sendToBiller(grpOrder.id);
+    await client.settleOrder(grpOrder.id, {
+      idempotencyKey: `settle_${grpOrder.id}`,
+      payments: [{ method: 'CARD', amountCents: grpWithItem.totalCents }],
+    });
+    const { tables: afterGrpSettle } = await client.getTables();
+    assert.equal(afterGrpSettle.find((t) => t.id === avail3[0].id)?.status, 'AVAILABLE');
+    assert.equal(afterGrpSettle.find((t) => t.id === avail3[1].id)?.status, 'AVAILABLE');
+    assert.equal(afterGrpSettle.find((t) => t.id === avail3[2].id)?.status, 'OCCUPIED');
+
+    await client.sendToBiller(sideOrder.id);
+    await client.settleOrder(sideOrder.id, {
+      idempotencyKey: `settle_${sideOrder.id}`,
+      payments: [{ method: 'CASH', amountCents: sideWithItem.totalCents }],
+    });
+    const { tables: afterSideSettle } = await client.getTables();
+    assert.equal(afterSideSettle.find((t) => t.id === avail3[2].id)?.status, 'AVAILABLE');
   });
 });
