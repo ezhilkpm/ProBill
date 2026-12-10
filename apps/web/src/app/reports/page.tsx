@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { formatCurrency, type DailyReport, type PaymentMethod, type RestaurantOrder } from '@amazon-model/shared';
+import { formatCurrency, type BillSettings, type DailyReport, type PaymentMethod, type RestaurantOrder } from '@amazon-model/shared';
 import { usePosStore } from '@/lib/store';
 import { BulkAndOcrPanel } from '@/components/BulkAndOcrPanel';
 
@@ -39,13 +39,17 @@ function printSectionTable(
   title: string,
   subtitle: string,
   headers: string[],
-  rows: Array<Array<unknown>>
+  rows: Array<Array<unknown>>,
+  billSettings?: BillSettings | null
 ) {
   const win = window.open('', '_blank', 'width=1024,height=760');
   if (!win) {
     window.print();
     return;
   }
+  const restName = billSettings?.restaurantName || 'Restaurant';
+  const restAddr = billSettings?.addressLine || '';
+  const restGstin = billSettings?.gstin || '';
   const headHtml = headers.map((h) => `<th>${escapeHtml(h)}</th>`).join('');
   const bodyHtml = rows
     .map(
@@ -53,17 +57,25 @@ function printSectionTable(
         `<tr>${r.map((cell) => `<td>${escapeHtml(cell)}</td>`).join('')}</tr>`
     )
     .join('');
-  win.document.write(`<!doctype html><html><head><title>${escapeHtml(title)}</title>
+  win.document.write(`<!doctype html><html><head><title>${escapeHtml(restName)} - ${escapeHtml(title)}</title>
   <style>
     body{font-family:Arial,sans-serif;padding:20px;color:#111}
-    h1{margin:0 0 4px;font-size:18px}
-    .sub{color:#555;font-size:12px;margin-bottom:14px}
+    .rest-hdr{text-align:center;border-bottom:2px solid #111;padding-bottom:10px;margin-bottom:12px}
+    .rest-name{margin:0;font-size:20px;font-weight:800}
+    .rest-addr{font-size:12px;color:#333;margin-top:3px}
+    h2{margin:0 0 4px;font-size:16px}
+    .sub{color:#555;font-size:12px;margin-bottom:12px}
     table{width:100%;border-collapse:collapse;font-size:11px}
     th,td{border:1px solid #d1d5db;padding:5px 7px;text-align:left;vertical-align:top}
     th{background:#f3f4f6;font-weight:700}
     @media print{body{padding:0}}
   </style></head><body>
-  <h1>${escapeHtml(title)}</h1>
+  <div class="rest-hdr">
+    <div class="rest-name">${escapeHtml(restName)}</div>
+    ${restAddr ? `<div class="rest-addr">${escapeHtml(restAddr)}</div>` : ''}
+    ${restGstin ? `<div class="rest-addr">GSTIN: ${escapeHtml(restGstin)}</div>` : ''}
+  </div>
+  <h2>${escapeHtml(title)}</h2>
   <div class="sub">${escapeHtml(subtitle)} · Printed ${new Date().toLocaleString('en-IN')}</div>
   <table><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table>
   <script>window.onload=function(){setTimeout(function(){window.print();},200);};</script>
@@ -88,6 +100,7 @@ export default function ReportsPage() {
   const [fromDate, setFromDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [toDate, setToDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [report, setReport] = useState<DailyReport | null>(null);
+  const [billSettings, setBillSettings] = useState<BillSettings | null>(null);
   const [auditBills, setAuditBills] = useState<RestaurantOrder[]>([]);
   const [error, setError] = useState('');
 
@@ -142,12 +155,27 @@ export default function ReportsPage() {
     [api, fromDate, toDate]
   );
 
+  const csvHeaderRows = (reportTitle: string, subtitle: string): Array<Array<unknown>> => {
+    const out: Array<Array<unknown>> = [[billSettings?.restaurantName || 'Restaurant']];
+    if (billSettings?.addressLine) out.push([billSettings.addressLine]);
+    if (billSettings?.gstin) out.push([`GSTIN: ${billSettings.gstin}`]);
+    out.push([reportTitle, subtitle, `Generated: ${new Date().toLocaleString('en-IN')}`]);
+    out.push([]);
+    return out;
+  };
+
+  const fileSlug = (billSettings?.restaurantName || 'Restaurant').replace(/[^a-zA-Z0-9_-]+/g, '_');
+
   const loadReport = useCallback(async () => {
     setError('');
     const queryParams = range === 'custom' ? { range: 'custom', from: fromDate, to: toDate } : { range };
     try {
-      const repRes = await api.getDailyReport(queryParams);
+      const [repRes, cfgRes] = await Promise.all([
+        api.getDailyReport(queryParams),
+        api.getConfig().catch(() => null),
+      ]);
       setReport(repRes.report);
+      if (cfgRes?.billSettings) setBillSettings(cfgRes.billSettings);
       const bills = await fetchAuditBills(queryParams, repRes.report.fromDate, repRes.report.toDate);
       setAuditBills(bills);
     } catch (err) {
@@ -164,7 +192,7 @@ export default function ReportsPage() {
       setAuditBills(billsToExport);
     }
     const rows: Array<Array<unknown>> = [
-      ['BistroPOS Auditor Bill Register', report.rangeLabel, `${report.fromDate} to ${report.toDate}`],
+      ...csvHeaderRows('Auditor Bill Register', `${report.rangeLabel} (${report.fromDate} to ${report.toDate})`),
       [
         'Summary',
         `Paid Bills: ${report.paidBillsCount ?? 0}`,
@@ -251,7 +279,7 @@ export default function ReportsPage() {
       }
     }
 
-    downloadCsv(`BistroPOS-Audit-Bills_${report.fromDate}_to_${report.toDate}.csv`, rows);
+    downloadCsv(`${fileSlug}-Audit-Bills_${report.fromDate}_to_${report.toDate}.csv`, rows);
   };
 
   const handleExportItemizedCsv = async () => {
@@ -263,6 +291,7 @@ export default function ReportsPage() {
       setAuditBills(billsToExport);
     }
     const rows: Array<Array<unknown>> = [
+      ...csvHeaderRows('Itemized Dishes Report', `${report.rangeLabel} (${report.fromDate} to ${report.toDate})`),
       [
         'Bill No',
         'Date & Time',
@@ -299,7 +328,7 @@ export default function ReportsPage() {
         ]);
       }
     }
-    downloadCsv(`BistroPOS-Audit-Itemized-Menu_${report.fromDate}_to_${report.toDate}.csv`, rows);
+    downloadCsv(`${fileSlug}-Audit-Itemized-Menu_${report.fromDate}_to_${report.toDate}.csv`, rows);
   };
 
   useEffect(() => {
@@ -377,6 +406,13 @@ export default function ReportsPage() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      {billSettings && (
+        <div className="print-only" style={{ textAlign: 'center', borderBottom: '2px solid #111', paddingBottom: 8, marginBottom: 8 }}>
+          <div style={{ fontSize: 20, fontWeight: 800 }}>{billSettings.restaurantName}</div>
+          {billSettings.addressLine && <div style={{ fontSize: 12 }}>{billSettings.addressLine}</div>}
+          {billSettings.gstin && <div style={{ fontSize: 12 }}>GSTIN: {billSettings.gstin}</div>}
+        </div>
+      )}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h1 style={{ margin: 0 }}>📊 Sales, Dish, Staff &amp; Income/Spend Reports</h1>
@@ -779,6 +815,7 @@ export default function ReportsPage() {
                       style={{ fontSize: 12, padding: '5px 10px' }}
                       onClick={() => {
                         const rows: Array<Array<unknown>> = [
+                          ...csvHeaderRows('Daily Spend & Expense Entry', `${report.rangeLabel} (${report.fromDate} to ${report.toDate})`),
                           ['Date', 'Title', 'Category', 'Mode', 'By', 'Amount (INR)', 'Notes'],
                           ...expenses.map((exp) => [
                             exp.expenseDate,
@@ -790,7 +827,7 @@ export default function ReportsPage() {
                             exp.notes || '',
                           ]),
                         ];
-                        downloadCsv(`Daily-Spend-Expenses_${report.fromDate}_to_${report.toDate}.csv`, rows);
+                        downloadCsv(`${fileSlug}-Daily-Spend-Expenses_${report.fromDate}_to_${report.toDate}.csv`, rows);
                       }}
                     >
                       📥 Export CSV
@@ -812,7 +849,8 @@ export default function ReportsPage() {
                             exp.createdBy,
                             formatCurrency(exp.amountCents),
                             exp.notes || '',
-                          ])
+                          ]),
+                          billSettings
                         )
                       }
                     >
@@ -974,6 +1012,7 @@ export default function ReportsPage() {
                       style={{ fontSize: 12, padding: '5px 10px' }}
                       onClick={() => {
                         const rows: Array<Array<unknown>> = [
+                          ...csvHeaderRows('Day-by-Day Income vs Spend Summary', `${report.rangeLabel} (${report.fromDate} to ${report.toDate})`),
                           ['Date', 'Bills', 'Dishes', 'Income (INR)', 'Spend (INR)', 'Net (INR)'],
                           ...dailyTrend.map((d) => [
                             d.date,
@@ -984,7 +1023,7 @@ export default function ReportsPage() {
                             (d.netCents / 100).toFixed(2),
                           ]),
                         ];
-                        downloadCsv(`Day-by-Day-Income-vs-Spend_${report.fromDate}_to_${report.toDate}.csv`, rows);
+                        downloadCsv(`${fileSlug}-Day-by-Day-Income-vs-Spend_${report.fromDate}_to_${report.toDate}.csv`, rows);
                       }}
                     >
                       📥 Export CSV
@@ -1005,7 +1044,8 @@ export default function ReportsPage() {
                             formatCurrency(d.incomeCents),
                             formatCurrency(d.spendCents),
                             formatCurrency(d.netCents),
-                          ])
+                          ]),
+                          billSettings
                         )
                       }
                     >
@@ -1084,6 +1124,10 @@ export default function ReportsPage() {
                       style={{ fontSize: 12, padding: '5px 10px' }}
                       onClick={() => {
                         const rows: Array<Array<unknown>> = [
+                          ...csvHeaderRows(
+                            `Full Bill-by-Bill Audit Register (${auditRegisterBills.length} bills)`,
+                            auditRange === 'custom' ? `${auditFromDate} to ${auditToDate}` : `Range: ${auditRange}`
+                          ),
                           ['Bill No', 'Date & Time', 'Type', 'Table/Token', 'Customer', 'Staff', 'Menu Items', 'Subtotal (INR)', 'GST (INR)', 'Discount (INR)', 'Total (INR)', 'Status', 'Payments'],
                           ...auditRegisterBills.map((bill) => [
                             bill.billNumber,
@@ -1101,7 +1145,7 @@ export default function ReportsPage() {
                             (bill.payments ?? []).map((p) => `${p.method}:${(p.amountCents / 100).toFixed(2)}`).join(' + '),
                           ]),
                         ];
-                        downloadCsv(`Audit-Register_${auditRange}_${auditRegisterBills.length}bills.csv`, rows);
+                        downloadCsv(`${fileSlug}-Audit-Register_${auditRange}_${auditRegisterBills.length}bills.csv`, rows);
                       }}
                     >
                       📥 Export CSV
@@ -1125,7 +1169,8 @@ export default function ReportsPage() {
                             formatCurrency(bill.discountCents),
                             formatCurrency(bill.totalCents),
                             `${bill.status} ${(bill.payments ?? []).map((p) => `${p.method}:${formatCurrency(p.amountCents)}`).join(' + ')}`,
-                          ])
+                          ]),
+                          billSettings
                         )
                       }
                     >
