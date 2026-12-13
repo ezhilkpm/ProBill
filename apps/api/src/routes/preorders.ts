@@ -13,6 +13,7 @@ import type {
   SubDishIngredient,
 } from '@amazon-model/shared';
 import { requireAuth, type AuthenticatedRequest } from '../auth.js';
+import { normalizeQtyForStockUnit } from '../utils/units.js';
 
 function getSubDishesWithIngredients(db: DatabaseSync): SubDish[] {
   const rows = db
@@ -91,6 +92,13 @@ function getMenuLinks(db: DatabaseSync): MenuItemSubDishLink[] {
 }
 
 function computePreOrderIngredients(db: DatabaseSync, items: PreOrderItem[]): PreOrderIngredientRequirement[] {
+  const allIngs = db.prepare('SELECT id, name, unit, current_qty FROM ingredients').all() as Array<{
+    id: string;
+    name: string;
+    unit: string;
+    current_qty: number;
+  }>;
+  const ingMap = new Map(allIngs.map((i) => [i.id, i]));
   const reqMap = new Map<string, number>();
 
   const mainRecStmt = db.prepare('SELECT ingredient_id, qty_per_portion FROM menu_item_ingredients WHERE menu_item_id = ?');
@@ -100,27 +108,23 @@ function computePreOrderIngredients(db: DatabaseSync, items: PreOrderItem[]): Pr
     if (item.menuItemId) {
       const mainIngs = mainRecStmt.all(item.menuItemId) as Array<{ ingredient_id: string; qty_per_portion: number }>;
       for (const ing of mainIngs) {
-        reqMap.set(ing.ingredient_id, (reqMap.get(ing.ingredient_id) || 0) + ing.qty_per_portion * item.quantity);
+        const unit = ingMap.get(ing.ingredient_id)?.unit || '';
+        const normQty = normalizeQtyForStockUnit(ing.qty_per_portion, unit);
+        reqMap.set(ing.ingredient_id, (reqMap.get(ing.ingredient_id) || 0) + normQty * item.quantity);
       }
     }
     for (const sd of item.subDishes) {
       if (!sd.subDishId || sd.quantity <= 0) continue;
       const sdIngs = sdRecStmt.all(sd.subDishId) as Array<{ ingredient_id: string; qty_per_portion: number }>;
       for (const ing of sdIngs) {
-        reqMap.set(ing.ingredient_id, (reqMap.get(ing.ingredient_id) || 0) + ing.qty_per_portion * sd.quantity);
+        const unit = ingMap.get(ing.ingredient_id)?.unit || '';
+        const normQty = normalizeQtyForStockUnit(ing.qty_per_portion, unit);
+        reqMap.set(ing.ingredient_id, (reqMap.get(ing.ingredient_id) || 0) + normQty * sd.quantity);
       }
     }
   }
 
   if (reqMap.size === 0) return [];
-
-  const allIngs = db.prepare('SELECT id, name, unit, current_qty FROM ingredients').all() as Array<{
-    id: string;
-    name: string;
-    unit: string;
-    current_qty: number;
-  }>;
-  const ingMap = new Map(allIngs.map((i) => [i.id, i]));
 
   const result: PreOrderIngredientRequirement[] = [];
   for (const [ingId, rawReq] of reqMap.entries()) {

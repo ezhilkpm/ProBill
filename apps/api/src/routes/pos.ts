@@ -25,6 +25,7 @@ import type {
 } from '@amazon-model/shared';
 import { requireAuth, type AuthenticatedRequest } from '../auth.js';
 import { dispatchPrintJob, formatReceiptText } from '../printer.js';
+import { normalizeQtyForStockUnit } from '../utils/units.js';
 
 interface OrderRow {
   id: string;
@@ -1143,28 +1144,42 @@ export function createPosRouter(db: DatabaseSync): Router {
       // Auto-deduct mapped recipe ingredients (main dish + linked sub-dishes) from stock on sale
       const soldIngs = db
         .prepare(
-          `SELECT mii.ingredient_id, SUM(mii.qty_per_portion * oi.quantity) as total_deduct
+          `SELECT mii.ingredient_id, oi.quantity, mii.qty_per_portion, i.unit
            FROM order_items oi
            JOIN menu_item_ingredients mii ON mii.menu_item_id = oi.menu_item_id
-           WHERE oi.order_id = ?
-           GROUP BY mii.ingredient_id`
+           JOIN ingredients i ON i.id = mii.ingredient_id
+           WHERE oi.order_id = ?`
         )
-        .all(orderId) as Array<{ ingredient_id: string; total_deduct: number }>;
+        .all(orderId) as Array<{ ingredient_id: string; quantity: number; qty_per_portion: number; unit: string }>;
 
       const soldSubIngs = db
         .prepare(
-          `SELECT sdi.ingredient_id, SUM(sdi.qty_per_portion * misd.qty_per_main * oi.quantity) as total_deduct
+          `SELECT sdi.ingredient_id, oi.quantity, misd.qty_per_main, sdi.qty_per_portion, i.unit
            FROM order_items oi
            JOIN menu_item_sub_dishes misd ON misd.menu_item_id = oi.menu_item_id
            JOIN sub_dish_ingredients sdi ON sdi.sub_dish_id = misd.sub_dish_id
-           WHERE oi.order_id = ?
-           GROUP BY sdi.ingredient_id`
+           JOIN ingredients i ON i.id = sdi.ingredient_id
+           WHERE oi.order_id = ?`
         )
-        .all(orderId) as Array<{ ingredient_id: string; total_deduct: number }>;
+        .all(orderId) as Array<{
+        ingredient_id: string;
+        quantity: number;
+        qty_per_main: number;
+        qty_per_portion: number;
+        unit: string;
+      }>;
 
       const deductMap = new Map<string, number>();
-      for (const si of [...soldIngs, ...soldSubIngs]) {
-        deductMap.set(si.ingredient_id, (deductMap.get(si.ingredient_id) || 0) + Number(si.total_deduct || 0));
+      for (const si of soldIngs) {
+        const amt = Number(si.quantity || 0) * normalizeQtyForStockUnit(si.qty_per_portion, si.unit);
+        deductMap.set(si.ingredient_id, (deductMap.get(si.ingredient_id) || 0) + amt);
+      }
+      for (const si of soldSubIngs) {
+        const amt =
+          Number(si.quantity || 0) *
+          Number(si.qty_per_main || 1) *
+          normalizeQtyForStockUnit(si.qty_per_portion, si.unit);
+        deductMap.set(si.ingredient_id, (deductMap.get(si.ingredient_id) || 0) + amt);
       }
 
       const deductIngStmt = db.prepare(

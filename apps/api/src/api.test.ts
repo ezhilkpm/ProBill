@@ -475,5 +475,36 @@ describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
     });
     const poListAfter = await client.getPreOrders();
     assert.equal(poListAfter.activeAlertsCount, 0);
+
+    // Verify KG unit conversion: 200g recipe on KG stock -> 50 portions requires 10 KG (not 10,000 KG)
+    const riceIng = await client.createStockIngredient({
+      name: 'Test Samba Rice',
+      unit: 'g',
+      currentQty: 8000,
+      minStockQty: 2000,
+      costPerUnitCents: 10,
+    });
+    await client.upsertDishIngredient('mi_2', { ingredientId: riceIng.ingredient.id, qtyPerPortion: 200 });
+    await client.updateStockIngredient(riceIng.ingredient.id, { unit: 'KG', currentQty: 8, minStockQty: 2 });
+    const { preOrder: kgPo } = await client.createPreOrder({
+      customerName: 'KG Unit Check',
+      primaryPhone: '9000011111',
+      deliveryAddress: 'Chennai',
+      deliveryDate: '2026-12-21',
+      deliveryTime: '13:00',
+      items: [
+        {
+          menuItemId: 'mi_2',
+          itemName: 'Rice Dish',
+          unitPriceCents: 15000,
+          quantity: 50,
+          subDishes: [],
+        },
+      ],
+    });
+    const riceReq = (kgPo.ingredientRequirements || []).find((r) => r.ingredientId === riceIng.ingredient.id);
+    assert.ok(riceReq);
+    assert.equal(riceReq.requiredQty, 10);
+    assert.equal(riceReq.shortageQty, 2);
   });
 });

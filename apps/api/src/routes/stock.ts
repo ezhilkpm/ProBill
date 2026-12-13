@@ -10,6 +10,7 @@ import type {
   VendorRestockGroup,
 } from '@amazon-model/shared';
 import { requireAuth } from '../auth.js';
+import { isKgOrLitreUnit, isSmallBaseUnit, normalizeQtyForStockUnit } from '../utils/units.js';
 
 function getDishIngredients(db: DatabaseSync, menuItemId: string): DishIngredient[] {
   const rows = db
@@ -295,26 +296,40 @@ export function createStockRouter(db: DatabaseSync): Router {
 
     const plannedRows = db
       .prepare(
-        `SELECT mii.ingredient_id, COALESCE(SUM(dmp.target_portions * mii.qty_per_portion), 0) as planned_daily
+        `SELECT mii.ingredient_id, dmp.target_portions, mii.qty_per_portion, i.unit
          FROM daily_make_plan dmp
          JOIN menu_item_ingredients mii ON mii.menu_item_id = dmp.menu_item_id
-         WHERE dmp.plan_date = ?
-         GROUP BY mii.ingredient_id`
+         JOIN ingredients i ON i.id = mii.ingredient_id
+         WHERE dmp.plan_date = ?`
       )
-      .all(today) as Array<{ ingredient_id: string; planned_daily: number }>;
-    const plannedMap = new Map(plannedRows.map((r) => [r.ingredient_id, Number(r.planned_daily || 0)]));
+      .all(today) as Array<{ ingredient_id: string; target_portions: number; qty_per_portion: number; unit: string }>;
+    const plannedMap = new Map<string, number>();
+    for (const r of plannedRows) {
+      const add = Number(r.target_portions || 0) * normalizeQtyForStockUnit(r.qty_per_portion, r.unit);
+      plannedMap.set(r.ingredient_id, (plannedMap.get(r.ingredient_id) || 0) + add);
+    }
     const plannedSubRows = db
       .prepare(
-        `SELECT sdi.ingredient_id, COALESCE(SUM(dmp.target_portions * misd.qty_per_main * sdi.qty_per_portion), 0) as planned_daily
+        `SELECT sdi.ingredient_id, dmp.target_portions, misd.qty_per_main, sdi.qty_per_portion, i.unit
          FROM daily_make_plan dmp
          JOIN menu_item_sub_dishes misd ON misd.menu_item_id = dmp.menu_item_id
          JOIN sub_dish_ingredients sdi ON sdi.sub_dish_id = misd.sub_dish_id
-         WHERE dmp.plan_date = ?
-         GROUP BY sdi.ingredient_id`
+         JOIN ingredients i ON i.id = sdi.ingredient_id
+         WHERE dmp.plan_date = ?`
       )
-      .all(today) as Array<{ ingredient_id: string; planned_daily: number }>;
+      .all(today) as Array<{
+      ingredient_id: string;
+      target_portions: number;
+      qty_per_main: number;
+      qty_per_portion: number;
+      unit: string;
+    }>;
     for (const sr of plannedSubRows) {
-      plannedMap.set(sr.ingredient_id, (plannedMap.get(sr.ingredient_id) || 0) + Number(sr.planned_daily || 0));
+      const add =
+        Number(sr.target_portions || 0) *
+        Number(sr.qty_per_main || 1) *
+        normalizeQtyForStockUnit(sr.qty_per_portion, sr.unit);
+      plannedMap.set(sr.ingredient_id, (plannedMap.get(sr.ingredient_id) || 0) + add);
     }
 
     const since7d = new Date(Date.now() - 7 * 86400000).toISOString();
@@ -854,6 +869,15 @@ export function createStockRouter(db: DatabaseSync): Router {
        SET name = ?, unit = ?, current_qty = ?, min_stock_qty = ?, cost_per_unit_cents = ?, preferred_vendor_id = ?, daily_usage_override = ?
        WHERE id = ?`
     ).run(nextName, nextUnit, nextQty, nextMin, nextCost, nextVendor, nextDailyOverride, id);
+
+    // Scale recipe qty_per_portion if unit changed between grams/ml and KG/Litre
+    let unitScale = 1;
+    if (isSmallBaseUnit(cur.unit) && isKgOrLitreUnit(nextUnit)) unitScale = 0.001;
+    else if (isKgOrLitreUnit(cur.unit) && isSmallBaseUnit(nextUnit)) unitScale = 1000;
+    if (unitScale !== 1) {
+      db.prepare('UPDATE menu_item_ingredients SET qty_per_portion = ROUND(qty_per_portion * ?, 4) WHERE ingredient_id = ?').run(unitScale, id);
+      db.prepare('UPDATE sub_dish_ingredients SET qty_per_portion = ROUND(qty_per_portion * ?, 4) WHERE ingredient_id = ?').run(unitScale, id);
+    }
 
     const delta = Number((nextQty - cur.current_qty).toFixed(3));
     if (delta !== 0) {

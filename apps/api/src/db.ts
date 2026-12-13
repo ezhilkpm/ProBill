@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword } from './auth.js';
+import { isKgOrLitreUnit, isPacketUnit, normalizeQtyForStockUnit } from './utils/units.js';
 
 export function initDatabase(dbPath: string = 'restaurant-billing.db'): DatabaseSync {
   if (dbPath !== ':memory:') {
@@ -560,6 +561,7 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
 
   seedDatabase(db);
   seedSubDishes(db);
+  normalizeExistingRecipeUnits(db);
 
   // One-time replacement of legacy demo menu with Classic Hotel New Menu (only if no orders exist yet)
   const orderCount = (db.prepare('SELECT COUNT(*) as count FROM orders').get() as { count: number }).count;
@@ -979,5 +981,47 @@ function seedSubDishes(db: DatabaseSync): void {
     for (const sdId of links) {
       insLink.run(`misd_${item.id}_${sdId}`, item.id, sdId);
     }
+  }
+}
+
+function normalizeExistingRecipeUnits(db: DatabaseSync): void {
+  const ings = db.prepare('SELECT id, unit, min_stock_qty FROM ingredients').all() as Array<{
+    id: string;
+    unit: string;
+    min_stock_qty: number;
+  }>;
+  const updMin = db.prepare('UPDATE ingredients SET min_stock_qty = ? WHERE id = ?');
+  for (const ing of ings) {
+    if (isKgOrLitreUnit(ing.unit) && Number(ing.min_stock_qty || 0) >= 500) {
+      updMin.run(Math.round((Number(ing.min_stock_qty) / 1000) * 100) / 100, ing.id);
+    } else if (isPacketUnit(ing.unit) && Number(ing.min_stock_qty || 0) >= 500) {
+      updMin.run(Math.round((Number(ing.min_stock_qty) / 100) * 100) / 100, ing.id);
+    }
+  }
+
+  const mainRecs = db
+    .prepare(
+      `SELECT mii.id, mii.qty_per_portion, i.unit
+       FROM menu_item_ingredients mii
+       JOIN ingredients i ON i.id = mii.ingredient_id`
+    )
+    .all() as Array<{ id: string; qty_per_portion: number; unit: string }>;
+  const updMain = db.prepare('UPDATE menu_item_ingredients SET qty_per_portion = ? WHERE id = ?');
+  for (const r of mainRecs) {
+    const norm = normalizeQtyForStockUnit(r.qty_per_portion, r.unit);
+    if (norm !== r.qty_per_portion) updMain.run(norm, r.id);
+  }
+
+  const sdRecs = db
+    .prepare(
+      `SELECT sdi.id, sdi.qty_per_portion, i.unit
+       FROM sub_dish_ingredients sdi
+       JOIN ingredients i ON i.id = sdi.ingredient_id`
+    )
+    .all() as Array<{ id: string; qty_per_portion: number; unit: string }>;
+  const updSd = db.prepare('UPDATE sub_dish_ingredients SET qty_per_portion = ? WHERE id = ?');
+  for (const r of sdRecs) {
+    const norm = normalizeQtyForStockUnit(r.qty_per_portion, r.unit);
+    if (norm !== r.qty_per_portion) updSd.run(norm, r.id);
   }
 }
