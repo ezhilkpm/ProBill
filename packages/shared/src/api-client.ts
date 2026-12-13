@@ -1342,9 +1342,19 @@ export class RestaurantApiClient {
     return this.request('/preorders/sub-dishes');
   }
 
-  createSubDish(input: { name: string; unitLabel?: string }): Promise<{ subDish: SubDish }> {
+  createSubDish(input: { name: string; unitLabel?: string; defaultPriceCents?: number }): Promise<{ subDish: SubDish }> {
     return this.request('/preorders/sub-dishes', {
       method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  updateSubDish(
+    id: string,
+    input: { name?: string; unitLabel?: string; defaultPriceCents?: number }
+  ): Promise<{ subDish: SubDish }> {
+    return this.request(`/preorders/sub-dishes/${id}`, {
+      method: 'PATCH',
       body: JSON.stringify(input),
     });
   }

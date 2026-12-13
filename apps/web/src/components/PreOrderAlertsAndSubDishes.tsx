@@ -152,6 +152,7 @@ export function MenuSubDishesManager({ menuItems }: { menuItems: MenuItem[] }) {
   const [selectedSdId, setSelectedSdId] = useState('');
   const [ingId, setIngId] = useState('');
   const [ingQty, setIngQty] = useState('50');
+  const [supplyPriceEdits, setSupplyPriceEdits] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState('');
 
   const load = useCallback(async () => {
@@ -160,6 +161,11 @@ export function MenuSubDishesManager({ menuItems }: { menuItems: MenuItem[] }) {
       setSubDishes(sdRes.subDishes);
       setMenuLinks(sdRes.menuLinks);
       setIngredients(stRes.ingredients);
+      const priceMap: Record<string, string> = {};
+      for (const s of sdRes.subDishes) {
+        priceMap[s.id] = ((s.defaultPriceCents || 0) / 100).toFixed(2);
+      }
+      setSupplyPriceEdits(priceMap);
       if (!linkSubDishId && sdRes.subDishes.length > 0) setLinkSubDishId(sdRes.subDishes[0].id);
       if (!selectedSdId && sdRes.subDishes.length > 0) setSelectedSdId(sdRes.subDishes[0].id);
       if (!ingId && stRes.ingredients.length > 0) setIngId(stRes.ingredients[0].id);
@@ -178,11 +184,55 @@ export function MenuSubDishesManager({ menuItems }: { menuItems: MenuItem[] }) {
 
   const currentLinks = menuLinks.filter((l) => l.menuItemId === selectedMenuId);
   const activeSubDish = subDishes.find((s) => s.id === selectedSdId);
+  const supplySubDishes = subDishes.filter((s) =>
+    ['sd_banana_leaf', 'sd_water_bottle', 'sd_table_paper'].includes(s.id) ||
+    ['banana leaf', 'water bottle', 'table paper'].includes(s.name.toLowerCase())
+  );
 
   return (
     <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <h2 style={{ margin: 0, fontSize: 18 }}>🥗 Sub-Dishes &amp; Accompaniment Ingredients (Meals, Biryani, Idli/Dosa)</h2>
       {msg && <div style={{ fontSize: 12, color: '#047857', fontWeight: 700 }}>{msg}</div>}
+
+      {supplySubDishes.length > 0 && (
+        <div style={{ padding: 10, borderRadius: 8, background: '#f0fdf4', border: '1px solid #86efac', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <strong style={{ fontSize: 13, color: '#14532d' }}>
+            🍃 Pre-Order Default Supply Costs (Banana Leaf, Water Bottle, Table Paper — Checked by Default on Pre-Orders)
+          </strong>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 8 }}>
+            {supplySubDishes.map((s) => (
+              <div key={s.id} style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#fff', padding: '6px 8px', borderRadius: 6, border: '1px solid #bbf7d0' }}>
+                <span style={{ fontSize: 12, fontWeight: 700, flex: 1 }}>
+                  {s.name} ({s.unitLabel})
+                </span>
+                <span style={{ fontSize: 12 }}>₹</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  className="input"
+                  style={{ width: 70, padding: '4px 6px', fontSize: 12 }}
+                  value={supplyPriceEdits[s.id] ?? ((s.defaultPriceCents || 0) / 100).toFixed(2)}
+                  onChange={(e) => setSupplyPriceEdits((prev) => ({ ...prev, [s.id]: e.target.value }))}
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ fontSize: 11, padding: '4px 10px' }}
+                  onClick={async () => {
+                    const rupees = Number(supplyPriceEdits[s.id] ?? 0);
+                    await api.updateSubDish(s.id, { defaultPriceCents: Math.max(0, Math.round(rupees * 100)) });
+                    setMsg(`Updated ${s.name} cost to ₹${rupees.toFixed(2)} / ${s.unitLabel}.`);
+                    await load();
+                  }}
+                >
+                  Save
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14 }}>
         {/* Link sub-dishes to main menu item */}

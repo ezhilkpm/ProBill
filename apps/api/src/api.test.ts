@@ -432,6 +432,10 @@ describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
     const { subDishes } = await client.getSubDishes();
     const sambarSd = subDishes.find((s) => s.name === 'Sambar');
     assert.ok(sambarSd);
+    const tablePaperSd = subDishes.find((s) => s.id === 'sd_table_paper');
+    assert.ok(tablePaperSd);
+    const { subDish: updatedPaper } = await client.updateSubDish(tablePaperSd.id, { defaultPriceCents: 450 });
+    assert.equal(updatedPaper.defaultPriceCents, 450);
     await client.saveSubDishIngredient(sambarSd.id, { ingredientId: testIng.id, qtyPerPortion: 100 });
     await client.linkMenuItemSubDish('mi_1', { subDishId: sambarSd.id, qtyPerMain: 1 });
 

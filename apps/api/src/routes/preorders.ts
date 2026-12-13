@@ -16,8 +16,8 @@ import { requireAuth, type AuthenticatedRequest } from '../auth.js';
 
 function getSubDishesWithIngredients(db: DatabaseSync): SubDish[] {
   const rows = db
-    .prepare('SELECT id, name, unit_label, is_active FROM sub_dishes WHERE is_active = 1 ORDER BY name ASC')
-    .all() as Array<{ id: string; name: string; unit_label: string; is_active: number }>;
+    .prepare('SELECT id, name, unit_label, COALESCE(default_price_cents, 0) as default_price_cents, is_active FROM sub_dishes WHERE is_active = 1 ORDER BY name ASC')
+    .all() as Array<{ id: string; name: string; unit_label: string; default_price_cents: number; is_active: number }>;
 
   const ingRows = db
     .prepare(
@@ -56,6 +56,7 @@ function getSubDishesWithIngredients(db: DatabaseSync): SubDish[] {
     id: r.id,
     name: r.name,
     unitLabel: r.unit_label,
+    defaultPriceCents: Number(r.default_price_cents || 0),
     isActive: Boolean(r.is_active),
     ingredients: ingBySd.get(r.id) || [],
   }));
@@ -267,6 +268,36 @@ export function createPreOrdersRouter(db: DatabaseSync): Router {
     }
     const subDish = getSubDishesWithIngredients(db).find((s) => s.id === id);
     res.status(existing ? 200 : 201).json({ subDish });
+  });
+
+  router.patch('/sub-dishes/:id', (req, res) => {
+    const subDishId = String(req.params.id);
+    const { name, unitLabel, defaultPriceCents } = req.body as {
+      name?: string;
+      unitLabel?: string;
+      defaultPriceCents?: number;
+    };
+    const existing = db.prepare('SELECT id, name, unit_label, COALESCE(default_price_cents, 0) as default_price_cents FROM sub_dishes WHERE id = ?').get(subDishId) as
+      | { id: string; name: string; unit_label: string; default_price_cents: number }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Sub-dish not found' });
+      return;
+    }
+    const nextName = (name ?? existing.name).trim() || existing.name;
+    const nextUnit = (unitLabel ?? existing.unit_label).trim() || existing.unit_label;
+    const nextPrice =
+      defaultPriceCents !== undefined
+        ? Math.max(0, Math.round(Number(defaultPriceCents || 0)))
+        : existing.default_price_cents;
+    db.prepare('UPDATE sub_dishes SET name = ?, unit_label = ?, default_price_cents = ? WHERE id = ?').run(
+      nextName,
+      nextUnit,
+      nextPrice,
+      subDishId
+    );
+    const subDish = getSubDishesWithIngredients(db).find((s) => s.id === subDishId);
+    res.json({ subDish });
   });
 
   router.post('/sub-dishes/:id/ingredients', (req, res) => {

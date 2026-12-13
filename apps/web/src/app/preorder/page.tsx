@@ -129,6 +129,11 @@ export default function PreOrderPage() {
   const [selectedDishQty, setSelectedDishQty] = useState(50);
   const [draftLines, setDraftLines] = useState<DraftPreOrderLine[]>([]);
   const [extraSubDishPick, setExtraSubDishPick] = useState<Record<string, string>>({});
+  const [supplyChecks, setSupplyChecks] = useState<Record<string, { enabled: boolean; customQty?: number }>>({
+    sd_banana_leaf: { enabled: true },
+    sd_water_bottle: { enabled: true },
+    sd_table_paper: { enabled: true },
+  });
 
   const [filterTab, setFilterTab] = useState<'ACTIVE' | 'DELIVERED' | 'ALL'>('ACTIVE');
   const [saving, setSaving] = useState(false);
@@ -224,6 +229,18 @@ export default function PreOrderPage() {
     );
   };
 
+  const defaultSupplies = useMemo(() => {
+    const targetIds = ['sd_banana_leaf', 'sd_water_bottle', 'sd_table_paper'];
+    return targetIds
+      .map((id) => subDishes.find((s) => s.id === id))
+      .filter((s): s is SubDish => Boolean(s));
+  }, [subDishes]);
+
+  const totalMainDishesCount = useMemo(
+    () => draftLines.reduce((sum, l) => sum + l.quantity, 0),
+    [draftLines]
+  );
+
   const draftTotals = useMemo(() => {
     let subtotalCents = 0;
     let taxCents = 0;
@@ -235,11 +252,18 @@ export default function PreOrderPage() {
       subtotalCents += lineSub;
       taxCents += lineTax;
     }
+    for (const sup of defaultSupplies) {
+      const cfg = supplyChecks[sup.id] || { enabled: true };
+      if (!cfg.enabled) continue;
+      const qty = cfg.customQty !== undefined ? cfg.customQty : totalMainDishesCount;
+      if (qty <= 0) continue;
+      subtotalCents += (sup.defaultPriceCents || 0) * qty;
+    }
     const totalCents = subtotalCents + taxCents;
     const advCents = Math.max(0, Math.round(Number(advanceRupees || 0) * 100));
     const balanceCents = Math.max(0, totalCents - advCents);
     return { subtotalCents, taxCents, totalCents, totalDishes, advCents, balanceCents };
-  }, [draftLines, advanceRupees]);
+  }, [draftLines, advanceRupees, defaultSupplies, supplyChecks, totalMainDishesCount]);
 
   const handleSubmitPreOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -251,6 +275,22 @@ export default function PreOrderPage() {
     }
     setSaving(true);
     try {
+      const supplyItems = defaultSupplies
+        .map((sup) => {
+          const cfg = supplyChecks[sup.id] || { enabled: true };
+          const qty = cfg.customQty !== undefined ? cfg.customQty : totalMainDishesCount;
+          if (!cfg.enabled || qty <= 0) return null;
+          return {
+            menuItemId: null,
+            itemName: `${sup.name} (${sup.unitLabel})`,
+            unitPriceCents: sup.defaultPriceCents || 0,
+            taxRateBps: 0,
+            quantity: qty,
+            subDishes: [{ subDishId: sup.id, name: sup.name, quantity: qty }],
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
       const res = await api.createPreOrder({
         customerName,
         primaryPhone,
@@ -261,18 +301,21 @@ export default function PreOrderPage() {
         notes,
         advancePaidCents: draftTotals.advCents,
         advanceMethod,
-        items: draftLines.map((l) => ({
-          menuItemId: l.menuItemId,
-          itemName: l.itemName,
-          unitPriceCents: l.unitPriceCents,
-          taxRateBps: l.taxRateBps,
-          quantity: l.quantity,
-          subDishes: l.subDishes.filter((s) => s.enabled && s.quantity > 0).map(({ subDishId, name, quantity }) => ({
-            subDishId,
-            name,
-            quantity,
+        items: [
+          ...draftLines.map((l) => ({
+            menuItemId: l.menuItemId,
+            itemName: l.itemName,
+            unitPriceCents: l.unitPriceCents,
+            taxRateBps: l.taxRateBps,
+            quantity: l.quantity,
+            subDishes: l.subDishes.filter((s) => s.enabled && s.quantity > 0).map(({ subDishId, name, quantity }) => ({
+              subDishId,
+              name,
+              quantity,
+            })),
           })),
-        })),
+          ...supplyItems,
+        ],
       });
       setStatusMsg(`✅ Pre-Order ${res.preOrder.preorderNumber} booked! Admin notified for pre-purchase & preparation.`);
       setCustomerName('');
@@ -282,6 +325,11 @@ export default function PreOrderPage() {
       setNotes('');
       setAdvanceRupees('');
       setDraftLines([]);
+      setSupplyChecks({
+        sd_banana_leaf: { enabled: true },
+        sd_water_bottle: { enabled: true },
+        sd_table_paper: { enabled: true },
+      });
       await loadData();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to create pre-order');
@@ -484,6 +532,59 @@ export default function PreOrderPage() {
               </div>
             ))}
           </div>
+
+          {defaultSupplies.length > 0 && (
+            <div style={{ padding: 10, borderRadius: 8, background: '#f0fdf4', border: '1px solid #86efac', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <strong style={{ fontSize: 12, color: '#14532d' }}>
+                🍃 Default Pre-Order Supplies (Checked by Default — Uncheck if Customer Arranges Their Own)
+              </strong>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {defaultSupplies.map((sup) => {
+                  const cfg = supplyChecks[sup.id] || { enabled: true };
+                  const qty = cfg.customQty !== undefined ? cfg.customQty : totalMainDishesCount;
+                  const lineTotal = cfg.enabled ? (sup.defaultPriceCents || 0) * qty : 0;
+                  return (
+                    <div key={sup.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', background: '#fff', padding: '6px 8px', borderRadius: 6, border: '1px solid #bbf7d0', fontSize: 12 }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={cfg.enabled}
+                          onChange={(e) =>
+                            setSupplyChecks((prev) => ({
+                              ...prev,
+                              [sup.id]: { ...prev[sup.id], enabled: e.target.checked },
+                            }))
+                          }
+                        />
+                        <span>
+                          {sup.name} ({formatCurrency(sup.defaultPriceCents || 0)} / {sup.unitLabel})
+                        </span>
+                      </label>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span>Qty:</span>
+                        <input
+                          type="number"
+                          min={0}
+                          disabled={!cfg.enabled}
+                          value={qty}
+                          onChange={(e) =>
+                            setSupplyChecks((prev) => ({
+                              ...prev,
+                              [sup.id]: { enabled: true, customQty: Math.max(0, Number(e.target.value || 0)) },
+                            }))
+                          }
+                          style={{ width: 64, padding: '2px 6px', border: '1px solid #999', borderRadius: 4, fontSize: 12 }}
+                        />
+                        <strong style={{ minWidth: 70, textAlign: 'right', color: cfg.enabled ? '#15803d' : '#9ca3af' }}>
+                          {formatCurrency(lineTotal)}
+                        </strong>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
             <label style={{ fontSize: 12, fontWeight: 700 }}>

@@ -808,6 +808,7 @@ export interface SubDish {
   id: string;
   name: string;
   unitLabel: string;
+  defaultPriceCents: number;
   isActive: boolean;
   ingredients: SubDishIngredient[];
 }

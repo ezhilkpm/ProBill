@@ -548,6 +548,7 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
     'ALTER TABLE ingredients ADD COLUMN daily_usage_override REAL NOT NULL DEFAULT 0;',
     'ALTER TABLE orders ADD COLUMN guest_count INTEGER NOT NULL DEFAULT 0;',
     'ALTER TABLE orders ADD COLUMN seat_allocations TEXT;',
+    'ALTER TABLE sub_dishes ADD COLUMN default_price_cents INTEGER NOT NULL DEFAULT 0;',
   ];
   for (const sql of migrations) {
     try {
@@ -901,10 +902,25 @@ function seedStockAndRecipes(db: DatabaseSync): void {
 }
 
 function seedSubDishes(db: DatabaseSync): void {
-  const existing = db.prepare('SELECT COUNT(*) as c FROM sub_dishes').get() as { c: number };
-  if (existing.c > 0) return;
-
   const now = new Date().toISOString();
+  // Ensure default pre-order supply sub-dishes exist even on already-seeded DBs
+  const supplyDefaults: Array<{ id: string; name: string; unitLabel: string; defaultPriceCents: number }> = [
+    { id: 'sd_banana_leaf', name: 'Banana Leaf', unitLabel: '1 leaf', defaultPriceCents: 500 },
+    { id: 'sd_water_bottle', name: 'Water Bottle', unitLabel: '1 bottle', defaultPriceCents: 2000 },
+    { id: 'sd_table_paper', name: 'Table Paper', unitLabel: '1 sheet', defaultPriceCents: 300 },
+  ];
+  const insSupply = db.prepare(
+    'INSERT OR IGNORE INTO sub_dishes (id, name, unit_label, default_price_cents, is_active, created_at) VALUES (?, ?, ?, ?, 1, ?)'
+  );
+  for (const s of supplyDefaults) {
+    insSupply.run(s.id, s.name, s.unitLabel, s.defaultPriceCents, now);
+  }
+  db.prepare("UPDATE sub_dishes SET default_price_cents = 500 WHERE id = 'sd_banana_leaf' AND default_price_cents = 0").run();
+  db.prepare("UPDATE sub_dishes SET default_price_cents = 2000 WHERE id = 'sd_water_bottle' AND default_price_cents = 0").run();
+  db.prepare("UPDATE sub_dishes SET default_price_cents = 300 WHERE id = 'sd_table_paper' AND default_price_cents = 0").run();
+
+  const existing = db.prepare('SELECT COUNT(*) as c FROM sub_dishes').get() as { c: number };
+  if (existing.c > 3) return;
   const defaults: Array<{ id: string; name: string; unitLabel: string }> = [
     { id: 'sd_sambar', name: 'Sambar', unitLabel: '1 cup' },
     { id: 'sd_rasam', name: 'Rasam', unitLabel: '1 cup' },
