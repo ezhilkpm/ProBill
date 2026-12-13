@@ -793,3 +793,86 @@ export interface VendorTransaction {
   createdBy: string;
   createdAt: string;
 }
+
+export interface SubDishIngredient {
+  id: string;
+  subDishId: string;
+  ingredientId: string;
+  ingredientName: string;
+  unit: string;
+  currentQty: number;
+  qtyPerPortion: number;
+}
+
+export interface SubDish {
+  id: string;
+  name: string;
+  unitLabel: string;
+  isActive: boolean;
+  ingredients: SubDishIngredient[];
+}
+
+export interface MenuItemSubDishLink {
+  id: string;
+  menuItemId: string;
+  subDishId: string;
+  subDishName: string;
+  unitLabel: string;
+  qtyPerMain: number;
+}
+
+export interface PreOrderSubDishSelection {
+  subDishId: string;
+  name: string;
+  quantity: number;
+}
+
+export interface PreOrderItem {
+  id: string;
+  preOrderId: string;
+  menuItemId: string | null;
+  itemName: string;
+  unitPriceCents: number;
+  taxRateBps: number;
+  quantity: number;
+  subDishes: PreOrderSubDishSelection[];
+}
+
+export type PreOrderStatus = 'BOOKED' | 'PURCHASE_READY' | 'PREPARING' | 'READY' | 'DELIVERED' | 'CANCELLED';
+
+export interface PreOrderIngredientRequirement {
+  ingredientId: string;
+  ingredientName: string;
+  unit: string;
+  requiredQty: number;
+  availableQty: number;
+  shortageQty: number;
+}
+
+export interface PreOrder {
+  id: string;
+  preorderNumber: string;
+  customerName: string;
+  primaryPhone: string;
+  secondaryPhone: string;
+  deliveryAddress: string;
+  deliveryDate: string;
+  deliveryTime: string;
+  notes: string;
+  status: PreOrderStatus;
+  subtotalCents: number;
+  taxCents: number;
+  totalCents: number;
+  advancePaidCents: number;
+  advanceMethod: PaymentMethod;
+  balancePaidCents: number;
+  balanceMethod: string;
+  balanceDueCents: number;
+  prePurchaseDone: boolean;
+  prepDone: boolean;
+  deliveredAt: string | null;
+  createdBy: string;
+  createdAt: string;
+  items: PreOrderItem[];
+  ingredientRequirements?: PreOrderIngredientRequirement[];
+}

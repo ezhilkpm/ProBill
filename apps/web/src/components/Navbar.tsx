@@ -12,6 +12,7 @@ export function Navbar() {
   const [webLogoUrl, setWebLogoUrl] = useState('');
   const [brandName, setBrandName] = useState('');
   const [activeShift, setActiveShift] = useState<StaffAttendanceRecord | null>(null);
+  const [preOrderAlerts, setPreOrderAlerts] = useState<number>(0);
   const [punchBusy, setPunchBusy] = useState(false);
   const [punchModal, setPunchModal] = useState<{
     kind: 'IN' | 'OUT' | 'ERROR';
@@ -62,7 +63,13 @@ export function Navbar() {
         setBrandName(cfg.billSettings.restaurantName || '');
       })
       .catch(() => {});
-  }, [api, pathname]);
+    if (user) {
+      api
+        .getPreOrders()
+        .then((res) => setPreOrderAlerts(res.activeAlertsCount || 0))
+        .catch(() => {});
+    }
+  }, [api, pathname, user]);
 
   if (!user && pathname === '/login') {
     return null;
@@ -125,6 +132,8 @@ export function Navbar() {
               navLink('/biller', '🧾 Biller (PAY)')}
             {(!user || user.role === 'MANAGER' || user.role === 'WAITER' || user.role === 'CASHIER') &&
               navLink('/delivery', '🛍️ Delivery')}
+            {(!user || user.role === 'MANAGER' || user.role === 'WAITER' || user.role === 'CASHIER') &&
+              navLink('/preorder', preOrderAlerts > 0 ? `📅 Pre-Orders (${preOrderAlerts})` : '📅 Pre-Orders')}
             {(!user || user.role === 'MANAGER' || user.role === 'CHEF') &&
               navLink('/stock', '📦 Stock')}
             {(!user || user.role === 'MANAGER' || user.role === 'WAITER' || user.role === 'CHEF') &&

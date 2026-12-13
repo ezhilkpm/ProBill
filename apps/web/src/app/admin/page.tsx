@@ -6,6 +6,7 @@ import { TvAdsManager } from '@/components/TvAdsManager';
 import { StaffIdCardStudio } from '@/components/StaffIdCardStudio';
 import { LiveSimulationPanel } from '@/components/LiveSimulationPanel';
 import { VendorsManager } from '@/components/VendorsManager';
+import { MenuSubDishesManager, PreOrderAdminAlerts } from '@/components/PreOrderAlertsAndSubDishes';
 import {
   formatCurrency,
   type AdminConfig,
@@ -660,6 +661,7 @@ export default function AdminPage() {
         <main style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
           {tab === 'overview' && (
             <div className="no-print" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <PreOrderAdminAlerts onStatus={(m) => setMsg(m)} />
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
                 <div className="card" style={{ borderLeft: '4px solid #007600' }}>
                   <div style={{ fontSize: 12, color: 'var(--amz-muted)', fontWeight: 700 }}>PAID SALES</div>
@@ -1367,6 +1369,7 @@ export default function AdminPage() {
 
       {tab === 'menu' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <MenuSubDishesManager menuItems={menuItems} />
           <BulkAndOcrPanel mode="MENU" onUploaded={loadAll} />
           <form onSubmit={handleAddMenu} className="card" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <strong style={{ width: '100%' }}>+ Add New Dish</strong>

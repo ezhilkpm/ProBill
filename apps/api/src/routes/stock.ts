@@ -303,6 +303,19 @@ export function createStockRouter(db: DatabaseSync): Router {
       )
       .all(today) as Array<{ ingredient_id: string; planned_daily: number }>;
     const plannedMap = new Map(plannedRows.map((r) => [r.ingredient_id, Number(r.planned_daily || 0)]));
+    const plannedSubRows = db
+      .prepare(
+        `SELECT sdi.ingredient_id, COALESCE(SUM(dmp.target_portions * misd.qty_per_main * sdi.qty_per_portion), 0) as planned_daily
+         FROM daily_make_plan dmp
+         JOIN menu_item_sub_dishes misd ON misd.menu_item_id = dmp.menu_item_id
+         JOIN sub_dish_ingredients sdi ON sdi.sub_dish_id = misd.sub_dish_id
+         WHERE dmp.plan_date = ?
+         GROUP BY sdi.ingredient_id`
+      )
+      .all(today) as Array<{ ingredient_id: string; planned_daily: number }>;
+    for (const sr of plannedSubRows) {
+      plannedMap.set(sr.ingredient_id, (plannedMap.get(sr.ingredient_id) || 0) + Number(sr.planned_daily || 0));
+    }
 
     const since7d = new Date(Date.now() - 7 * 86400000).toISOString();
     const avgConsumeRows = db

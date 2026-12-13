@@ -1140,7 +1140,7 @@ export function createPosRouter(db: DatabaseSync): Router {
 
       refreshTableStatuses(db, getOrderTableIds(existing.table_id, existing.seat_allocations));
 
-      // Auto-deduct mapped recipe ingredients from stock on sale
+      // Auto-deduct mapped recipe ingredients (main dish + linked sub-dishes) from stock on sale
       const soldIngs = db
         .prepare(
           `SELECT mii.ingredient_id, SUM(mii.qty_per_portion * oi.quantity) as total_deduct
@@ -1151,20 +1151,36 @@ export function createPosRouter(db: DatabaseSync): Router {
         )
         .all(orderId) as Array<{ ingredient_id: string; total_deduct: number }>;
 
+      const soldSubIngs = db
+        .prepare(
+          `SELECT sdi.ingredient_id, SUM(sdi.qty_per_portion * misd.qty_per_main * oi.quantity) as total_deduct
+           FROM order_items oi
+           JOIN menu_item_sub_dishes misd ON misd.menu_item_id = oi.menu_item_id
+           JOIN sub_dish_ingredients sdi ON sdi.sub_dish_id = misd.sub_dish_id
+           WHERE oi.order_id = ?
+           GROUP BY sdi.ingredient_id`
+        )
+        .all(orderId) as Array<{ ingredient_id: string; total_deduct: number }>;
+
+      const deductMap = new Map<string, number>();
+      for (const si of [...soldIngs, ...soldSubIngs]) {
+        deductMap.set(si.ingredient_id, (deductMap.get(si.ingredient_id) || 0) + Number(si.total_deduct || 0));
+      }
+
       const deductIngStmt = db.prepare(
         'UPDATE ingredients SET current_qty = MAX(0, current_qty - ?) WHERE id = ?'
       );
       const insertConsumeStmt = db.prepare(
         'INSERT INTO stock_movements (id, ingredient_id, movement_type, qty_delta, notes, created_at) VALUES (?, ?, ?, ?, ?, ?)'
       );
-      for (const si of soldIngs) {
-        if (si.total_deduct > 0) {
-          deductIngStmt.run(si.total_deduct, si.ingredient_id);
+      for (const [ingId, totalDeduct] of deductMap.entries()) {
+        if (totalDeduct > 0) {
+          deductIngStmt.run(totalDeduct, ingId);
           insertConsumeStmt.run(
             `sm_${crypto.randomUUID().slice(0, 8)}`,
-            si.ingredient_id,
+            ingId,
             'CONSUME',
-            -si.total_deduct,
+            -totalDeduct,
             `Auto-deducted on sale (${orderId})`,
             now
           );

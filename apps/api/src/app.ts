@@ -4,6 +4,7 @@ import express, { type Express } from 'express';
 import { createAdminRouter } from './routes/admin.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createPosRouter } from './routes/pos.js';
+import { createPreOrdersRouter } from './routes/preorders.js';
 import { createStockRouter } from './routes/stock.js';
 
 export function createApp(db: DatabaseSync): Express {
@@ -39,6 +40,7 @@ export function createApp(db: DatabaseSync): Express {
   app.use('/auth', createAuthRouter(db));
   app.use('/admin', createAdminRouter(db));
   app.use('/stock', createStockRouter(db));
+  app.use('/preorders', createPreOrdersRouter(db));
   app.use('/', createPosRouter(db));
 
   return app;

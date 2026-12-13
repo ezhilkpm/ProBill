@@ -424,5 +424,52 @@ describe('Restaurant Billing API (INR + Kitchen + Biller)', () => {
     });
     const { tables: afterSideSettle } = await client.getTables();
     assert.equal(afterSideSettle.find((t) => t.id === avail3[2].id)?.status, 'AVAILABLE');
+
+    // Sub-Dishes + Pre-Orders + Ingredient Requirements + Admin Notification lifecycle
+    const { ingredients: curIngs } = await client.getStock();
+    const testIng = curIngs[0];
+    assert.ok(testIng);
+    const { subDishes } = await client.getSubDishes();
+    const sambarSd = subDishes.find((s) => s.name === 'Sambar');
+    assert.ok(sambarSd);
+    await client.saveSubDishIngredient(sambarSd.id, { ingredientId: testIng.id, qtyPerPortion: 100 });
+    await client.linkMenuItemSubDish('mi_1', { subDishId: sambarSd.id, qtyPerMain: 1 });
+
+    const { preOrder } = await client.createPreOrder({
+      customerName: 'Karthik Catering',
+      primaryPhone: '9876543210',
+      secondaryPhone: '9123456780',
+      deliveryAddress: '12 Main Road, Chennai',
+      deliveryDate: '2026-12-20',
+      deliveryTime: '12:30',
+      advancePaidCents: 100000,
+      advanceMethod: 'UPI',
+      items: [
+        {
+          menuItemId: 'mi_1',
+          itemName: 'Meals / Paneer Special',
+          unitPriceCents: 20000,
+          taxRateBps: 500,
+          quantity: 100,
+          subDishes: [{ subDishId: sambarSd.id, name: 'Sambar', quantity: 100 }],
+        },
+      ],
+    });
+    assert.ok(preOrder.preorderNumber.startsWith('PRE-'));
+    assert.ok((preOrder.ingredientRequirements || []).some((r) => r.ingredientId === testIng.id && r.requiredQty >= 10000));
+
+    const poListActive = await client.getPreOrders();
+    assert.equal(poListActive.activeAlertsCount, 1);
+
+    const pushPoRes = await client.pushPreOrderShortagesToRestock(preOrder.id);
+    assert.ok(pushPoRes.pushedCount >= 1);
+
+    await client.updatePreOrderStatus(preOrder.id, {
+      status: 'DELIVERED',
+      balancePaidCents: preOrder.balanceDueCents,
+      balanceMethod: 'CASH',
+    });
+    const poListAfter = await client.getPreOrders();
+    assert.equal(poListAfter.activeAlertsCount, 0);
   });
 });

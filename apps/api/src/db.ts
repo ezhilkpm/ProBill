@@ -238,6 +238,66 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
       cost_per_unit_cents INTEGER NOT NULL DEFAULT 0
     );
 
+    CREATE TABLE IF NOT EXISTS sub_dishes (
+      id TEXT PRIMARY KEY,
+      name TEXT UNIQUE NOT NULL,
+      unit_label TEXT NOT NULL DEFAULT '1 portion',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sub_dish_ingredients (
+      id TEXT PRIMARY KEY,
+      sub_dish_id TEXT NOT NULL REFERENCES sub_dishes(id) ON DELETE CASCADE,
+      ingredient_id TEXT NOT NULL REFERENCES ingredients(id) ON DELETE CASCADE,
+      qty_per_portion REAL NOT NULL CHECK (qty_per_portion > 0),
+      UNIQUE(sub_dish_id, ingredient_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS menu_item_sub_dishes (
+      id TEXT PRIMARY KEY,
+      menu_item_id TEXT NOT NULL REFERENCES menu_items(id) ON DELETE CASCADE,
+      sub_dish_id TEXT NOT NULL REFERENCES sub_dishes(id) ON DELETE CASCADE,
+      qty_per_main REAL NOT NULL DEFAULT 1 CHECK (qty_per_main > 0),
+      UNIQUE(menu_item_id, sub_dish_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS pre_orders (
+      id TEXT PRIMARY KEY,
+      preorder_number TEXT UNIQUE NOT NULL,
+      customer_name TEXT NOT NULL,
+      primary_phone TEXT NOT NULL,
+      secondary_phone TEXT NOT NULL DEFAULT '',
+      delivery_address TEXT NOT NULL,
+      delivery_date TEXT NOT NULL,
+      delivery_time TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'BOOKED',
+      subtotal_cents INTEGER NOT NULL DEFAULT 0,
+      tax_cents INTEGER NOT NULL DEFAULT 0,
+      total_cents INTEGER NOT NULL DEFAULT 0,
+      advance_paid_cents INTEGER NOT NULL DEFAULT 0,
+      advance_method TEXT NOT NULL DEFAULT 'CASH',
+      balance_paid_cents INTEGER NOT NULL DEFAULT 0,
+      balance_method TEXT NOT NULL DEFAULT '',
+      pre_purchase_done INTEGER NOT NULL DEFAULT 0,
+      prep_done INTEGER NOT NULL DEFAULT 0,
+      delivered_at TEXT,
+      created_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS pre_order_items (
+      id TEXT PRIMARY KEY,
+      pre_order_id TEXT NOT NULL REFERENCES pre_orders(id) ON DELETE CASCADE,
+      menu_item_id TEXT REFERENCES menu_items(id),
+      item_name TEXT NOT NULL,
+      unit_price_cents INTEGER NOT NULL DEFAULT 0,
+      tax_rate_bps INTEGER NOT NULL DEFAULT 500,
+      quantity INTEGER NOT NULL CHECK (quantity > 0),
+      sub_dishes_json TEXT NOT NULL DEFAULT '[]'
+    );
+
     CREATE TABLE IF NOT EXISTS stock_movements (
       id TEXT PRIMARY KEY,
       ingredient_id TEXT NOT NULL REFERENCES ingredients(id) ON DELETE CASCADE,
@@ -498,6 +558,7 @@ export function initDatabase(dbPath: string = 'restaurant-billing.db'): Database
   }
 
   seedDatabase(db);
+  seedSubDishes(db);
 
   // One-time replacement of legacy demo menu with Classic Hotel New Menu (only if no orders exist yet)
   const orderCount = (db.prepare('SELECT COUNT(*) as count FROM orders').get() as { count: number }).count;
@@ -837,4 +898,70 @@ function seedStockAndRecipes(db: DatabaseSync): void {
   recipes.forEach(([mi, ing, qty], idx) => {
     insRec.run(`rec_${idx + 1}`, mi, ing, qty);
   });
+}
+
+function seedSubDishes(db: DatabaseSync): void {
+  const existing = db.prepare('SELECT COUNT(*) as c FROM sub_dishes').get() as { c: number };
+  if (existing.c > 0) return;
+
+  const now = new Date().toISOString();
+  const defaults: Array<{ id: string; name: string; unitLabel: string }> = [
+    { id: 'sd_sambar', name: 'Sambar', unitLabel: '1 cup' },
+    { id: 'sd_rasam', name: 'Rasam', unitLabel: '1 cup' },
+    { id: 'sd_karakulambu', name: 'Karakulambu', unitLabel: '1 cup' },
+    { id: 'sd_kootu', name: 'Kootu', unitLabel: '1 cup' },
+    { id: 'sd_poriyal', name: 'Poriyal', unitLabel: '1 cup' },
+    { id: 'sd_buttermilk', name: 'Buttermilk', unitLabel: '1 glass' },
+    { id: 'sd_curd', name: 'Curd', unitLabel: '1 cup' },
+    { id: 'sd_appalam', name: 'Appalam', unitLabel: '1 pc' },
+    { id: 'sd_water_bottle', name: 'Water Bottle', unitLabel: '1 bottle' },
+    { id: 'sd_banana_leaf', name: 'Banana Leaf', unitLabel: '1 leaf' },
+    { id: 'sd_raitha', name: 'Raitha', unitLabel: '1 cup' },
+    { id: 'sd_katherika', name: 'Katherika Thokku', unitLabel: '1 cup' },
+    { id: 'sd_tomato_sauce', name: 'Tomato Sauce', unitLabel: '1 sachet/cup' },
+    { id: 'sd_chutney', name: 'Chutney', unitLabel: '1 cup' },
+  ];
+
+  const insSd = db.prepare(
+    'INSERT OR IGNORE INTO sub_dishes (id, name, unit_label, is_active, created_at) VALUES (?, ?, ?, 1, ?)'
+  );
+  for (const sd of defaults) {
+    insSd.run(sd.id, sd.name, sd.unitLabel, now);
+  }
+
+  // Link sub-dishes to matching menu items if they exist
+  const menuItems = db.prepare('SELECT id, name FROM menu_items').all() as Array<{ id: string; name: string }>;
+  const insLink = db.prepare(
+    'INSERT OR IGNORE INTO menu_item_sub_dishes (id, menu_item_id, sub_dish_id, qty_per_main) VALUES (?, ?, ?, 1)'
+  );
+  for (const item of menuItems) {
+    const lower = item.name.toLowerCase();
+    const links: string[] = [];
+    if (lower.includes('meal') || lower.includes('thali')) {
+      links.push(
+        'sd_sambar',
+        'sd_rasam',
+        'sd_karakulambu',
+        'sd_kootu',
+        'sd_poriyal',
+        'sd_buttermilk',
+        'sd_curd',
+        'sd_appalam',
+        'sd_water_bottle',
+        'sd_banana_leaf'
+      );
+    }
+    if (lower.includes('biryani') || lower.includes('briyani')) {
+      links.push('sd_raitha', 'sd_katherika');
+    }
+    if (lower.includes('chicken rice') || lower.includes('fried rice') || lower.includes('noodles')) {
+      links.push('sd_tomato_sauce');
+    }
+    if (lower.includes('idli') || lower.includes('dosa') || lower.includes('pongal') || lower.includes('vada')) {
+      links.push('sd_chutney', 'sd_sambar');
+    }
+    for (const sdId of links) {
+      insLink.run(`misd_${item.id}_${sdId}`, item.id, sdId);
+    }
+  }
 }

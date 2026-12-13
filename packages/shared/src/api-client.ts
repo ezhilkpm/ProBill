@@ -21,9 +21,13 @@ import type {
   KotStatus,
   MenuCategory,
   MenuItem,
+  MenuItemSubDishLink,
   OrderType,
   PaymentMethod,
   PaymentOption,
+  PreOrder,
+  PreOrderStatus,
+  PreOrderSubDishSelection,
   PrinterMode,
   PrinterProfile,
   PrintJobRecord,
@@ -39,6 +43,7 @@ import type {
   StaffUser,
   StockIngredient,
   StockMovement,
+  SubDish,
   TvAdItem,
   TvDevice,
   TvMediaType,
@@ -1329,6 +1334,103 @@ export class RestaurantApiClient {
     return this.request('/admin/client-error', {
       method: 'POST',
       body: JSON.stringify(input),
+    });
+  }
+
+  // Sub-Dishes & Menu Item Sub-Dish Links
+  getSubDishes(): Promise<{ subDishes: SubDish[]; menuLinks: MenuItemSubDishLink[] }> {
+    return this.request('/preorders/sub-dishes');
+  }
+
+  createSubDish(input: { name: string; unitLabel?: string }): Promise<{ subDish: SubDish }> {
+    return this.request('/preorders/sub-dishes', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  saveSubDishIngredient(
+    subDishId: string,
+    input: { ingredientId: string; qtyPerPortion: number }
+  ): Promise<{ subDish: SubDish }> {
+    return this.request(`/preorders/sub-dishes/${subDishId}/ingredients`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  deleteSubDishIngredient(subDishId: string, subDishIngredientId: string): Promise<{ deleted: boolean }> {
+    return this.request(`/preorders/sub-dishes/${subDishId}/ingredients/${subDishIngredientId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  linkMenuItemSubDish(
+    menuItemId: string,
+    input: { subDishId: string; qtyPerMain?: number }
+  ): Promise<{ links: MenuItemSubDishLink[] }> {
+    return this.request(`/preorders/menu-items/${menuItemId}/sub-dishes`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  unlinkMenuItemSubDish(menuItemId: string, subDishId: string): Promise<{ deleted: boolean }> {
+    return this.request(`/preorders/menu-items/${menuItemId}/sub-dishes/${subDishId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  // Pre-Orders & Admin Preparation/Purchase Alerts
+  getPreOrders(params?: { status?: string }): Promise<{ preOrders: PreOrder[]; activeAlertsCount: number }> {
+    const qs = params?.status ? `?status=${encodeURIComponent(params.status)}` : '';
+    return this.request(`/preorders${qs}`);
+  }
+
+  createPreOrder(input: {
+    customerName: string;
+    primaryPhone: string;
+    secondaryPhone?: string;
+    deliveryAddress: string;
+    deliveryDate: string;
+    deliveryTime: string;
+    notes?: string;
+    advancePaidCents?: number;
+    advanceMethod?: PaymentMethod;
+    items: Array<{
+      menuItemId?: string | null;
+      itemName: string;
+      unitPriceCents: number;
+      taxRateBps?: number;
+      quantity: number;
+      subDishes: PreOrderSubDishSelection[];
+    }>;
+  }): Promise<{ preOrder: PreOrder }> {
+    return this.request('/preorders', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  updatePreOrderStatus(
+    id: string,
+    input: {
+      status?: PreOrderStatus;
+      prePurchaseDone?: boolean;
+      prepDone?: boolean;
+      balancePaidCents?: number;
+      balanceMethod?: PaymentMethod;
+    }
+  ): Promise<{ preOrder: PreOrder }> {
+    return this.request(`/preorders/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  }
+
+  pushPreOrderShortagesToRestock(id: string): Promise<{ pushedCount: number; message: string }> {
+    return this.request(`/preorders/${id}/push-restock`, {
+      method: 'POST',
     });
   }
 }
