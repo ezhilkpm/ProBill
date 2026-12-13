@@ -74,9 +74,10 @@ export function Navbar() {
       <Link
         href={href}
         style={{
-          padding: '6px 12px',
+          padding: '5px 9px',
           borderRadius: 6,
           fontWeight: 600,
+          whiteSpace: 'nowrap',
           background: active ? 'var(--amz-amber)' : 'transparent',
           color: active ? '#131921' : '#e3e6e6',
         }}
@@ -92,18 +93,18 @@ export function Navbar() {
         style={{
           background: 'var(--amz-navy)',
           color: '#fff',
-          padding: '10px 16px',
+          padding: '6px 14px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 16,
+          gap: 10,
           flexWrap: 'wrap',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap' }}>
-          <Link href="/" style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.02em', display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <Link href="/" style={{ fontSize: 17, fontWeight: 800, letterSpacing: '-0.02em', display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
             {webLogoUrl ? (
-              <img src={webLogoUrl} alt="Logo" style={{ height: 30, width: 30, objectFit: 'contain', borderRadius: 6 }} />
+              <img src={webLogoUrl} alt="Logo" style={{ height: 26, width: 26, objectFit: 'contain', borderRadius: 6 }} />
             ) : null}
             <span>
               {brandName ? (
@@ -115,7 +116,7 @@ export function Navbar() {
               )}
             </span>
           </Link>
-          <nav style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, flexWrap: 'wrap' }}>
+          <nav style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13, flexWrap: 'wrap' }}>
             {(!user || user.role === 'MANAGER' || user.role === 'WAITER' || user.role === 'CASHIER') &&
               navLink('/', '🍽️ Tables (POS)')}
             {(!user || user.role === 'MANAGER' || user.role === 'WAITER' || user.role === 'CHEF') &&

@@ -658,8 +658,8 @@ export default function PosTerminalPage() {
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1.35fr 1fr', gap: 18, alignItems: 'start' }}>
-          <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="split-pane-layout split-pane-pos">
+          <section className="card pane-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <input
                 className="input"
@@ -763,7 +763,7 @@ export default function PosTerminalPage() {
             </div>
           </section>
 
-          <aside className="card" style={{ position: 'sticky', top: 72, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <aside className="card pane-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--amz-border)', paddingBottom: 10 }}>
               <div>
                 <h2 style={{ margin: 0, fontSize: 18 }}>

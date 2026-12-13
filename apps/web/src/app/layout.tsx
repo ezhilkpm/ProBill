@@ -15,7 +15,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <PosStoreProvider>
           <Navbar />
-          <main className="container" style={{ paddingTop: 18, paddingBottom: 48 }}>
+          <main className="container" style={{ paddingTop: 10, paddingBottom: 16 }}>
             <PunchGate>{children}</PunchGate>
           </main>
         </PosStoreProvider>

@@ -47,6 +47,7 @@ export default function BillerPage() {
   });
   const [cashOthers, setCashOthers] = useState('');
   const [newBillBanner, setNewBillBanner] = useState<string | null>(null);
+  const [showClosedBills, setShowClosedBills] = useState(true);
   const [screenFlash, setScreenFlash] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -352,8 +353,8 @@ export default function BillerPage() {
           </div>
         )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.25fr', gap: 18, alignItems: 'start' }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div className="split-pane-layout split-pane-biller">
+        <div className="pane-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h2 style={{ margin: 0, fontSize: 18 }}>🔍 Search &amp; Bill Queue</h2>
@@ -432,41 +433,53 @@ export default function BillerPage() {
           )}
 
           <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <h3 style={{ margin: 0, fontSize: 15 }}>🖨️ Closed / Paid Bills — Reprint ({recentPaid.length})</h3>
-            {recentPaid.length === 0 ? (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <h3 style={{ margin: 0, fontSize: 15 }}>🖨️ Closed / Paid Bills — Reprint ({recentPaid.length})</h3>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ fontSize: 11, padding: '3px 8px' }}
+                onClick={() => setShowClosedBills((v) => !v)}
+              >
+                {showClosedBills ? '➖ Minimize' : '➕ Expand'}
+              </button>
+            </div>
+            {showClosedBills && (recentPaid.length === 0 ? (
               <div style={{ color: 'var(--amz-muted)', fontSize: 13 }}>No closed bills match your search.</div>
             ) : (
-              recentPaid.map((o) => (
-                <button
-                  key={o.id}
-                  onClick={() => selectOrder(o)}
-                  style={{
-                    textAlign: 'left',
-                    padding: 10,
-                    borderRadius: 6,
-                    cursor: 'pointer',
-                    background: selectedOrder?.id === o.id ? '#e6f4ea' : '#fff',
-                    border: '1px solid var(--amz-border)',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                  }}
-                >
-                  <div>
-                    <strong>{o.billNumber}</strong> · {o.tableNumber || o.orderType}
-                    {o.customerName ? ` · ${o.customerName}` : ''}
-                    <div style={{ fontSize: 11, color: 'var(--amz-muted)' }}>
-                      {o.payments.map((p) => p.method).join(' + ')}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 230, overflowY: 'auto' }}>
+                {recentPaid.map((o) => (
+                  <button
+                    key={o.id}
+                    onClick={() => selectOrder(o)}
+                    style={{
+                      textAlign: 'left',
+                      padding: 10,
+                      borderRadius: 6,
+                      cursor: 'pointer',
+                      background: selectedOrder?.id === o.id ? '#e6f4ea' : '#fff',
+                      border: '1px solid var(--amz-border)',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <div>
+                      <strong>{o.billNumber}</strong> · {o.tableNumber || o.orderType}
+                      {o.customerName ? ` · ${o.customerName}` : ''}
+                      <div style={{ fontSize: 11, color: 'var(--amz-muted)' }}>
+                        {o.payments.map((p) => p.method).join(' + ')}
+                      </div>
                     </div>
-                  </div>
-                  <strong style={{ color: '#007600' }}>{formatCurrency(o.totalCents)} PAID</strong>
-                </button>
-              ))
-            )}
+                    <strong style={{ color: '#007600' }}>{formatCurrency(o.totalCents)} PAID</strong>
+                  </button>
+                ))}
+              </div>
+            ))}
           </section>
         </div>
 
-        <section className="card" style={{ position: 'sticky', top: 72, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <section className="card pane-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {!selectedOrder ? (
             <div style={{ color: 'var(--amz-muted)' }}>Select or search a bill from the left to collect payment or reprint.</div>
           ) : (

@@ -36,7 +36,39 @@ a {
   width: 100%;
   max-width: 100%;
   margin: 0 auto;
-  padding: 0 20px;
+  padding: 0 14px;
+}
+
+.split-pane-layout {
+  display: grid;
+  gap: 14px;
+  align-items: start;
+}
+
+.split-pane-biller {
+  grid-template-columns: 1fr 1.3fr;
+}
+
+.split-pane-pos {
+  grid-template-columns: 1.35fr 1fr;
+}
+
+.pane-scroll {
+  max-height: calc(100vh - 68px);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+@media (max-width: 959px) {
+  .split-pane-biller,
+  .split-pane-pos {
+    grid-template-columns: 1fr;
+  }
+  .pane-scroll {
+    max-height: none;
+    overflow-y: visible;
+    padding-right: 0;
+  }
 }
 
 .btn {
